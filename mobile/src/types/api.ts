@@ -61,13 +61,22 @@ export type TontineStatus =
   | 'Cancelled';
 
 /** Payment status for a member in a tour */
-export type StatutPaiement = 'paye' | 'en_attente' | 'en_retard';
+export type StatutPaiement = 'paye' | 'paye_partiel' | 'en_attente' | 'a_payer' | 'en_retard' | 'non_du' | 'adhesion_en_attente';
 
 /** Tontine detail */
 export interface TontineDetail extends TontineSummary {
   gestionnaireName: string;
   gestionnaireId: string;
   membres: TontineMember[];
+  /** Every round opened so far (the open one and the closed ones), in order. */
+  tours: TontineTour[];
+}
+
+export interface TontineTour {
+  id: string;
+  numero: number;
+  estOuvert: boolean;
+  beneficiaireNom: string;
 }
 
 export interface TontineMember {
@@ -77,6 +86,29 @@ export interface TontineMember {
   dateAdhesion: string;
   /** Payment status in current tour */
   statutPaiement?: StatutPaiement;
+  /** Contributions owed for earlier rounds (FCFA), including a late member's catch-up */
+  resteDu?: number;
+  toursImpayes?: number[];
+  /** Remainder of each round in toursImpayes (same order), FCFA */
+  restesImpayes?: number[];
+  /** Still to declare on the open round (contribution − validated − pending), FCFA */
+  resteTour?: number;
+  /** Declared on the open round and waiting for the trésorier's validation, FCFA */
+  enAttenteTour?: number;
+  /** Validated surplus beyond every round owed so far: it will cover the next rounds, FCFA */
+  avance?: number;
+  /** All the member's money waiting for validation (any round), FCFA */
+  enAttenteTotal?: number;
+  /** Part of the pending money beyond what the rounds still owe, FCFA */
+  enAttenteExcedent?: number;
+  /** Validated money carried into the open round from other rounds' surplus, FCFA */
+  reporteTour?: number;
+  /** Pending money on the open round beyond what it still owes, FCFA */
+  enAttenteExcedentTour?: number;
+  /** Linked account, when the member has one */
+  utilisateurId?: string | null;
+  /** Raw status in the current round (paye, paye_partiel, en_attente, a_payer, en_retard, non_du, beneficiaire, suspendu, adhesion_en_attente) */
+  statutTour?: string;
 }
 
 export interface TourInfo {
@@ -86,9 +118,9 @@ export interface TourInfo {
   dateOuverture: string;
   dateCloture: string | null;
   estOuvert: boolean;
-  /** Number of payments received for this tour */
+  /** Members whose validated money (after carry-over) covers the round — same as /tours/actuel */
   nombrePaiementsRecus: number;
-  /** Total payments expected for this tour */
+  /** Members owing this round (beneficiary and members not owing it excluded) */
   nombrePaiementsAttendus: number;
 }
 

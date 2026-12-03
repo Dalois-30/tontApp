@@ -104,7 +104,8 @@ public class Program
             // ── Controllers & OpenAPI ──────────────────────────────────
             builder.Services.Configure<Api.Security.FeatureFlags>(
                 builder.Configuration.GetSection(Api.Security.FeatureFlags.SectionName));
-            builder.Services.AddControllers();
+            builder.Services.AddControllers(options =>
+                options.Filters.Add<Api.Middleware.TontineOccupeeExceptionFilter>());
             builder.Services.AddOpenApi();
 
             // ── Health checks ──────────────────────────────────────────
@@ -184,6 +185,12 @@ public class Program
             // RappelJ1: daily at 08:00 UTC
             RecurringJob.AddOrUpdate<Infrastructure.Jobs.RappelJ1Job>(
                 "rappel-j1-quotidien",
+                job => job.ExecuteAsync(CancellationToken.None),
+                Cron.Daily(8, 0));
+
+            // RecapRetardsBureau: daily at 08:00 UTC (late payers of the rounds due yesterday, to the bureau)
+            RecurringJob.AddOrUpdate<Infrastructure.Jobs.RecapRetardsBureauJob>(
+                "recap-retards-bureau-quotidien",
                 job => job.ExecuteAsync(CancellationToken.None),
                 Cron.Daily(8, 0));
 

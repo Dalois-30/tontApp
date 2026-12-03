@@ -2,6 +2,8 @@ namespace Application.Dashboard;
 
 using Application.NotificationManagement.Services;
 using Application.PaymentManagement.Services;
+using Application.TontineManagement.Services;
+using Domain.Gouvernance;
 using Domain.IdentityManagement.Repositories;
 using Domain.IdentityManagement.ValueObjects;
 using Domain.NotificationManagement.Repositories;
@@ -20,8 +22,18 @@ using Domain.TontineManagement.ValueObjects;
 /// </summary>
 public interface IDashboardReadService
 {
-    /// <summary>Tontine shown on the gestionnaire dashboard: the requested one, else the most recent active one, else the most recent.</summary>
-    Task<DashTontineDto?> GetTontineGestionnaireAsync(Guid gestionnaireId, Guid? tontineId, CancellationToken ct = default);
+    /// <summary>
+    /// Tontine shown on the bureau's dashboard, with the caller's roles (<see cref="DashTontineDto.MesRoles"/>):
+    /// the requested one (access is checked by the caller), else among the tontines where the caller is
+    /// responsable or trésorier, the most recent active one, else the most recent. Null when there is none.
+    /// </summary>
+    Task<DashTontineDto?> GetTontineGestionnaireAsync(Guid utilisateurId, Guid? tontineId, bool admin, CancellationToken ct = default);
+    /// <summary>
+    /// The tontines where the caller sits on the bureau (responsable or trésorier, same rights as
+    /// <see cref="GetTontineGestionnaireAsync"/>), with the caller's roles on each, in the default order:
+    /// the first one is the default tontine of the dashboard.
+    /// </summary>
+    Task<IReadOnlyList<DashTontineBureauDto>> GetTontinesBureauAsync(Guid utilisateurId, bool admin, CancellationToken ct = default);
     Task<DashTontineDto?> GetTontineAsync(Guid tontineId, CancellationToken ct = default);
     Task<PageResult<DashVersementDto>> GetVersementsAsync(Guid tontineId, int page, int pageSize, CancellationToken ct = default);
     Task<DashAuditResult> GetAuditAsync(Guid tontineId, int page, int pageSize, CancellationToken ct = default);
@@ -43,6 +55,8 @@ public sealed class DashboardReadService : IDashboardReadService
     private readonly IUtilisateurRepository _utilisateurs;
     private readonly INotificationRepository _notifications;
     private readonly INotificationService _notificationService;
+    private readonly ITontineAccessService _access;
+    private readonly IBureauRepository _bureaux;
 
     public DashboardReadService(
         ITontineRepository tontines,
@@ -51,7 +65,9 @@ public sealed class DashboardReadService : IDashboardReadService
         IAuditTrailService auditTrail,
         IUtilisateurRepository utilisateurs,
         INotificationRepository notifications,
-        INotificationService notificationService)
+        INotificationService notificationService,
+        ITontineAccessService access,
+        IBureauRepository bureaux)
     {
         _tontines = tontines;
         _versements = versements;
@@ -60,22 +76,81 @@ public sealed class DashboardReadService : IDashboardReadService
         _utilisateurs = utilisateurs;
         _notifications = notifications;
         _notificationService = notificationService;
+        _access = access;
+        _bureaux = bureaux;
     }
 
     // ── Gestionnaire ────────────────────────────────────────────────
 
-    public async Task<DashTontineDto?> GetTontineGestionnaireAsync(Guid gestionnaireId, Guid? tontineId, CancellationToken ct = default)
+    public async Task<DashTontineDto?> GetTontineGestionnaireAsync(Guid utilisateurId, Guid? tontineId, bool admin, CancellationToken ct = default)
     {
         if (tontineId is { } id)
-            return await GetTontineAsync(id, ct);
+        {
+            if (id == Guid.Empty) return null; // names no tontine: not found
+            var demandee = await _tontines.GetByIdReadOnlyAsync(TontineId.From(id), ct);
+            if (demandee is null) return null;
+            var acces = await _access.GetAccesAsync(id, utilisateurId, ct);
+            return await BuildTontineAsync(demandee, ct) with { MesRoles = RolesBureau(acces, admin) };
+        }
 
-        var tontines = await _tontines.GetByGestionnaireIdReadOnlyAsync(UtilisateurId.From(gestionnaireId), ct);
-        var choisie = tontines.FirstOrDefault(t => t.Status == TontineStatus.Active) ?? tontines.FirstOrDefault();
-        return choisie is null ? null : await BuildTontineAsync(choisie, ct);
+        var choisie = (await TontinesDuBureauAsync(utilisateurId, ct)).FirstOrDefault();
+        return choisie.Tontine is null
+            ? null
+            : await BuildTontineAsync(choisie.Tontine, ct) with { MesRoles = RolesBureau(choisie.Acces, admin) };
+    }
+
+    public async Task<IReadOnlyList<DashTontineBureauDto>> GetTontinesBureauAsync(Guid utilisateurId, bool admin, CancellationToken ct = default) =>
+        (await TontinesDuBureauAsync(utilisateurId, ct))
+            .Select(x => new DashTontineBureauDto(x.Tontine.Id.Value, x.Tontine.Name, x.Tontine.Status.ToString(), RolesBureau(x.Acces, admin)))
+            .ToList();
+
+    /// <summary>
+    /// Tontines where the caller sits on the bureau, in the default order (active first, then the most recent,
+    /// then by id). Candidates: the tontines the caller created (no bureau yet ⇒ creator holds both roles) and
+    /// those where the bureau seats them. The access service has the last word (same rights as the mobile API):
+    /// a creator replaced as responsable and trésorier is dropped.
+    /// </summary>
+    private async Task<List<(Tontine Tontine, AccesTontine Acces)>> TontinesDuBureauAsync(Guid utilisateurId, CancellationToken ct)
+    {
+        // One instant for the bureau lookup and every access check: a vote reaching its deadline
+        // in between cannot make the two disagree.
+        var maintenant = DateTime.UtcNow;
+        var creees = await _tontines.GetByGestionnaireIdReadOnlyAsync(UtilisateurId.From(utilisateurId), ct);
+        var parId = creees.ToDictionary(t => t.Id.Value);
+        var ids = parId.Keys
+            .Concat(await _bureaux.GetGroupesOuSiegeAsync(utilisateurId, TypeGroupe.Tontine, maintenant, ct))
+            .Distinct()
+            .ToList();
+
+        var siennes = new List<(Tontine Tontine, AccesTontine Acces)>();
+        foreach (var candidat in ids)
+        {
+            var acces = await _access.GetAccesAsync(candidat, utilisateurId, maintenant, ct);
+            if (!acces.EstBureau) continue;
+            var t = parId.GetValueOrDefault(candidat) ?? await _tontines.GetByIdReadOnlyAsync(TontineId.From(candidat), ct);
+            if (t is not null) siennes.Add((t, acces));
+        }
+
+        return siennes
+            .OrderByDescending(x => x.Tontine.Status == TontineStatus.Active)
+            .ThenByDescending(x => x.Tontine.CreatedAt)
+            .ThenBy(x => x.Tontine.Id.Value)
+            .ToList();
+    }
+
+    /// <summary>Roles of the caller on the tontine, as the gouvernance screen names them.</summary>
+    private static IReadOnlyList<string> RolesBureau(AccesTontine acces, bool admin)
+    {
+        var roles = new List<string>();
+        if (acces.Existe && acces.Niveau >= NiveauAcces.Gestionnaire) roles.Add("responsable");
+        if (acces.Existe && acces.EstTresorier) roles.Add("tresorier");
+        if (admin) roles.Add("admin");
+        return roles;
     }
 
     public async Task<DashTontineDto?> GetTontineAsync(Guid tontineId, CancellationToken ct = default)
     {
+        if (tontineId == Guid.Empty) return null;
         var tontine = await _tontines.GetByIdReadOnlyAsync(TontineId.From(tontineId), ct);
         return tontine is null ? null : await BuildTontineAsync(tontine, ct);
     }
@@ -102,7 +177,9 @@ public sealed class DashboardReadService : IDashboardReadService
                 StatutVersement(v.Statut),
                 v.ReferenceExterne,
                 v.CreatedAt,
-                v.ConfirmedAt));
+                v.ConfirmedAt,
+                ChampAudit(v, AuditAction.VersementManuel, "DescriptionPreuve"),
+                ChampAudit(v, AuditAction.VersementRejete, "Raison")));
 
         return PageResult<DashVersementDto>.From(items, page, pageSize);
     }
@@ -134,14 +211,13 @@ public sealed class DashboardReadService : IDashboardReadService
         if (tontine is null || tour is null)
             return null;
 
-        var versements = await _versements.GetByTontineAndTourAsync(tontine.Id, TourId.From(tourId), ct);
-        var aJour = versements.Where(v => v.Statut != VersementStatus.Echoue).Select(v => v.PayeurId.Value).ToHashSet();
+        // Late on this round = the round is owed and not covered (validated after carry-over + pending).
+        var situations = tontine.Situations(await _versements.GetByTontineAsync(tontine.Id, ct));
         var joursRetard = Math.Max(0, (int)(DateTime.UtcNow - tour.DateLimite).TotalDays);
 
         var result = new List<RetardataireDto>();
         foreach (var m in tontine.Members.Where(m => m.Statut == StatutMembre.Actif
-                                                     && m.Id != tour.BeneficiaryId
-                                                     && !aJour.Contains(m.Id.Value)))
+                                                     && situations[m.Id.Value].Tour(tourId) is { Couvert: false }))
         {
             result.Add(new RetardataireDto(m.Id.Value, m.Name, await TelephoneAsync(m, ct), joursRetard));
         }
@@ -154,11 +230,26 @@ public sealed class DashboardReadService : IDashboardReadService
         if (tontine is null)
             return 0;
 
-        var montant = tontine.ContributionAmount.Amount.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("fr-FR"));
-        var message = $"Rappel {tontine.Name} : votre cotisation de {montant} {tontine.ContributionAmount.Currency} est attendue. Merci de la remettre au gestionnaire.";
+        var fr = System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
+        var cotisation = tontine.ContributionAmount.Amount;
+        var devise = tontine.ContributionAmount.Currency;
+        var messageComplet = $"Rappel {tontine.Name} : votre cotisation de {cotisation.ToString("N0", fr)} {devise} est attendue. Merci de la remettre au gestionnaire.";
+
+        // A member who already paid part of the open round is reminded of the rest only
+        // (same rule as the details: contribution − validated after carry-over − pending).
+        var tourOuvert = tontine.Rounds.FirstOrDefault(r => !r.IsCompleted);
+        var situations = tontine.Situations(await _versements.GetByTontineAsync(tontine.Id, ct));
+
         var count = 0;
         foreach (var membre in tontine.Members.Where(m => membreIds.Contains(m.Id.Value)))
         {
+            // Nothing to remind: no open round, the round is not owed, or it is covered (carry-over or pending).
+            var reste = tourOuvert is null ? 0
+                : situations[membre.Id.Value].Tour(tourOuvert.Id.Value)?.Reste ?? 0;
+            if (reste <= 0) continue;
+            var message = reste > 0 && reste < cotisation
+                ? $"Rappel {tontine.Name} : il reste {reste.ToString("N0", fr)} {devise} à payer sur votre cotisation de {cotisation.ToString("N0", fr)} {devise}. Merci de le remettre au gestionnaire."
+                : messageComplet;
             if (await _notificationService.PlanifierNotificationAsync(membre.Id.Value.ToString(), NotificationType.RappelPaiement, message, ct))
                 count++;
         }
@@ -250,36 +341,78 @@ public sealed class DashboardReadService : IDashboardReadService
     private async Task<DashTontineDto> BuildTontineAsync(Tontine tontine, CancellationToken ct)
     {
         var tourOuvert = tontine.Rounds.FirstOrDefault(r => !r.IsCompleted);
-        IReadOnlyList<Versement> versementsTour = tourOuvert is null
-            ? []
-            : await _versements.GetByTontineAndTourAsync(tontine.Id, TourId.From(tourOuvert.Id.Value), ct);
+        // Single contribution rule (validated surplus carried over to arrears, open round, then advance).
+        var situations = tontine.Situations(await _versements.GetByTontineAsync(tontine.Id, ct));
 
         var membres = new List<DashMembreDto>();
-        foreach (var m in tontine.Members.OrderBy(m => m.Rang))
+        foreach (var m in tontine.Members.OrderBy(m => m.Statut == StatutMembre.EnAttente).ThenBy(m => m.Rang))
+        {
+            var situation = situations[m.Id.Value];
+            var actif = m.Statut == StatutMembre.Actif;
+            var arrieres = actif
+                ? situation.Tours.Where(t => t.Tour.Id != tourOuvert?.Id && t.Reste > 0).ToList()
+                : [];
+            var duTour = actif && tourOuvert is not null ? situation.Tour(tourOuvert.Id.Value) : null;
+
             membres.Add(new DashMembreDto(m.Id.Value, m.Name, await TelephoneAsync(m, ct),
-                StatutMembreTour(m, tourOuvert, versementsTour), m.UtilisateurId?.Value, m.Rang));
+                StatutMembreTour(m, tourOuvert, situation), m.UtilisateurId?.Value, m.Rang,
+                arrieres.Sum(x => x.Reste), arrieres.Select(x => x.Tour.RoundNumber).ToList(),
+                duTour?.Reste ?? 0, duTour?.EnAttente ?? 0,
+                arrieres.Select(x => x.Reste).ToList(),
+                situation.Avance,
+                situation.EnAttenteTotal, situation.EnAttenteExcedent,
+                duTour?.Reporte ?? 0, duTour?.EnAttenteExcedent ?? 0));
+        }
 
         var parId = membres.ToDictionary(m => m.Id);
-        var tours = tontine.Rounds.OrderBy(r => r.RoundNumber).Select(r => new DashTourDto(
-            r.Id.Value, r.RoundNumber, parId.GetValueOrDefault(r.BeneficiaryId.Value),
-            r.IsCompleted ? "Cloture" : "Ouvert", r.ScheduledDate, r.IsCompleted ? r.DateLimite : null, r.DateLimite)).ToList();
+        var tours = tontine.Rounds.OrderBy(r => r.RoundNumber).Select(r =>
+        {
+            var totaux = tontine.TotauxDe(r, situations);
+            return new DashTourDto(
+                r.Id.Value, r.RoundNumber, parId.GetValueOrDefault(r.BeneficiaryId.Value),
+                r.IsCompleted ? "Cloture" : "Ouvert", r.ScheduledDate, r.IsCompleted ? r.DateLimite : null, r.DateLimite,
+                totaux.Collecte, totaux.Attendu, totaux.NombreAttendus, totaux.NombrePayes);
+        }).ToList();
 
         return new DashTontineDto(tontine.Id.Value, tontine.Name, tontine.Description ?? string.Empty,
             tontine.ContributionAmount.Amount, tontine.ContributionAmount.Currency, tontine.Periodicity.ToString(),
             tontine.MaxMembers, tontine.Status.ToString(), membres, tours, tontine.CreatedAt,
-            tontine.GestionnaireId.Value, await NomUtilisateurAsync(tontine.GestionnaireId.Value.ToString(), ct));
+            tontine.GestionnaireId.Value, await NomUtilisateurAsync(tontine.GestionnaireId.Value.ToString(), ct),
+            tontine.AdhesionEnCours.ToString(), tontine.RattrapageAdhesionTardive);
     }
 
-    private static string StatutMembreTour(Member m, Round? tour, IReadOnlyList<Versement> versements)
+    /// <summary>
+    /// Status of a member in the open round, after the surplus carry-over: validated ≥ contribution → paye;
+    /// some validated but less → paye_partiel (not a conventional payment); only pending → en_attente.
+    /// </summary>
+    private static string StatutMembreTour(Member m, Round? tour, SituationCotisations situation)
     {
         if (m.Statut == StatutMembre.Suspendu) return "suspendu";
+        if (m.Statut == StatutMembre.EnAttente) return "adhesion_en_attente";
         if (tour is null) return "a_payer";
         if (m.Id == tour.BeneficiaryId) return "beneficiaire";
 
-        var siens = versements.Where(v => v.PayeurId.Value == m.Id.Value).ToList();
-        if (siens.Any(v => v.Statut == VersementStatus.Confirme)) return "paye";
-        if (siens.Any(v => v.Statut == VersementStatus.EnAttente)) return "en_attente";
+        var siens = situation.Tour(tour.Id.Value);
+        if (siens is null) return "non_du"; // round not owed (late member without catch-up): nothing due
+        if (siens.Paye) return "paye";
+        if (siens.Valide > 0) return "paye_partiel";
+        if (siens.EnAttente > 0) return "en_attente";
         return DateTime.UtcNow > tour.DateLimite ? "en_retard" : "a_payer";
+    }
+
+    /// <summary>A text field of the payload of the versement's last audit entry of the given action.</summary>
+    private static string? ChampAudit(Versement v, AuditAction action, string champ)
+    {
+        var e = v.AuditTrail.Where(x => x.Action == action).OrderBy(x => x.Timestamp).LastOrDefault();
+        if (e is null || string.IsNullOrWhiteSpace(e.Payload)) return null;
+        try
+        {
+            using var d = System.Text.Json.JsonDocument.Parse(e.Payload);
+            return d.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && d.RootElement.TryGetProperty(champ, out var x) && x.ValueKind == System.Text.Json.JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(x.GetString()) ? x.GetString() : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
     }
 
     private static string StatutVersement(VersementStatus s) => s switch

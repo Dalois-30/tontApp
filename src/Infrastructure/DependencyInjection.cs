@@ -48,6 +48,8 @@ public static class DependencyInjection
         // Repositories
         services.AddScoped<ITontineRepository, TontineRepository>();
         services.AddScoped<IVersementRepository, VersementRepository>();
+        services.AddScoped<Domain.ProjectManagement.IProjetRepository, ProjetRepository>();
+        services.AddScoped<Domain.Gouvernance.IBureauRepository, BureauRepository>();
         services.AddScoped<IAuditEntryRepository, AuditEntryRepository>();
         services.AddScoped<INotificationRepository, NotificationRepository>();
         services.AddScoped<IUtilisateurRepository, UtilisateurRepository>();
@@ -67,6 +69,14 @@ public static class DependencyInjection
         // Audit trail service
         services.AddScoped<IAuditTrailService, AuditTrailService>();
 
+        // Per-tontine serialisation of the versement / audit chain writers (pg_advisory_xact_lock)
+        // Bounded wait for a tontine's lock (VerrouTontine:DelaiAttenteMs, default 10 s), then 503 "réessayez".
+        var delaiVerrouMs = configuration.GetValue("VerrouTontine:DelaiAttenteMs", 10_000);
+        services.AddScoped<IVerrouTontine>(sp => new VerrouTontinePostgres(sp.GetRequiredService<TontineDbContext>())
+        {
+            DelaiAttente = TimeSpan.FromMilliseconds(delaiVerrouMs),
+        });
+
         // Notification service (always via Outbox, never direct SMS)
         services.AddScoped<INotificationService, NotificationService>();
 
@@ -76,6 +86,7 @@ public static class DependencyInjection
         services.AddScoped<RappelJ3Job>();
         services.AddScoped<RappelJ1Job>();
         services.AddScoped<RecapHebdoJob>();
+        services.AddScoped<RecapRetardsBureauJob>();
         services.AddScoped<RappelRenouvellementJ3Job>();
         services.AddScoped<RenouvellementAbonnementJob>();
 

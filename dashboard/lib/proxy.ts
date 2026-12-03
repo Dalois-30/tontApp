@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { UUID_REGEX } from "./tontine";
+
+export { UUID_REGEX } from "./tontine";
 
 const API_BASE_URL = process.env.API_URL ?? "http://localhost:8080";
 
@@ -34,14 +37,17 @@ export async function proxyToApi(
   }
 }
 
-export const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Whole number ≥ 1 read from a query value (decimals floored); the default when absent, not finite or < 1. */
+function entierPositif(valeur: string | null, defaut: number): number {
+  const n = Math.floor(Number(valeur));
+  return valeur !== null && Number.isFinite(n) && n >= 1 ? n : defaut;
+}
 
 /** Builds a query string with only page/pageSize/tontineId, validated. */
 export function pagingQuery(request: NextRequest): string {
   const sp = request.nextUrl.searchParams;
-  const page = Math.max(1, Number(sp.get("page") ?? 1) || 1);
-  const pageSize = Math.min(100, Math.max(1, Number(sp.get("pageSize") ?? 20) || 20));
+  const page = entierPositif(sp.get("page"), 1);
+  const pageSize = Math.min(100, entierPositif(sp.get("pageSize"), 20));
   const tontineId = sp.get("tontineId");
   const t = tontineId && UUID_REGEX.test(tontineId) ? `&tontineId=${tontineId}` : "";
   return `page=${page}&pageSize=${pageSize}${t}`;

@@ -5,11 +5,11 @@
  */
 
 import apiClient from './apiClient';
+import { mapStatutPaiement } from './statutPaiement';
 import type {
   TontineSummary,
   TontineDetail,
   TontineStatus,
-  StatutPaiement,
   MembreRetardataire,
   RelancerSmsRequest,
   CloreTourResponse,
@@ -70,9 +70,19 @@ interface BackendTontineDetailsDto {
     id: string;
     nom: string;
     telephone: string | null;
-    statut: string; // paye | en_attente | a_payer | en_retard | beneficiaire | suspendu
+    statut: string; // paye | paye_partiel | en_attente | a_payer | en_retard | non_du | beneficiaire | suspendu
     utilisateurId: string | null;
     rang: number;
+    resteDu: number;
+    toursImpayes: number[];
+    resteTour?: number;
+    enAttenteTour?: number;
+    restesImpayes?: number[] | null;
+    avance?: number;
+    enAttenteTotal?: number;
+    enAttenteExcedent?: number;
+    reporteTour?: number;
+    enAttenteExcedentTour?: number;
   }[];
   tours: {
     id: string;
@@ -82,22 +92,21 @@ interface BackendTontineDetailsDto {
     dateOuverture: string;
     dateCloture: string | null;
     dateLimite: string;
+    /** Totals from the shared rule (same as /tours/actuel): members owing the round / covered. */
+    nombreAttendus?: number;
+    nombrePayes?: number;
   }[];
   createdAt: string;
   gestionnaireId: string;
   gestionnaireNom: string | null;
 }
 
-function mapStatutPaiement(statut: string): StatutPaiement | undefined {
-  if (statut === 'paye') return 'paye';
-  if (statut === 'en_retard') return 'en_retard';
-  if (statut === 'en_attente' || statut === 'a_payer') return 'en_attente';
-  return undefined; // beneficiaire, suspendu
-}
-
 function mapToTontineDetail(dto: BackendTontineDetailsDto): TontineDetail {
   const tour = dto.tours.find((t) => t.status === 'Ouvert');
-  const payeurs = dto.membres.filter((m) => m.statut !== 'beneficiaire' && m.statut !== 'suspendu');
+  // Older API without round totals: count the members owing the round.
+  const payeurs = dto.membres.filter(
+    (m) => m.statut !== 'beneficiaire' && m.statut !== 'suspendu' && m.statut !== 'adhesion_en_attente' && m.statut !== 'non_du',
+  );
   return {
     id: dto.id,
     nom: dto.nom,
@@ -106,7 +115,7 @@ function mapToTontineDetail(dto: BackendTontineDetailsDto): TontineDetail {
     montantCotisation: dto.montantCotisation,
     devise: dto.devise,
     frequence: dto.periodicite,
-    nombreMembres: dto.membres.length,
+    nombreMembres: dto.membres.filter((m) => m.statut !== 'adhesion_en_attente').length,
     dateCreation: dto.createdAt,
     gestionnaireId: dto.gestionnaireId,
     gestionnaireName: dto.gestionnaireNom ?? '',
@@ -116,6 +125,24 @@ function mapToTontineDetail(dto: BackendTontineDetailsDto): TontineDetail {
       telephone: m.telephone ?? '',
       dateAdhesion: '',
       statutPaiement: mapStatutPaiement(m.statut),
+      resteDu: m.resteDu,
+      toursImpayes: m.toursImpayes,
+      restesImpayes: m.restesImpayes ?? undefined,
+      resteTour: m.resteTour,
+      enAttenteTour: m.enAttenteTour,
+      avance: m.avance,
+      enAttenteTotal: m.enAttenteTotal,
+      enAttenteExcedent: m.enAttenteExcedent,
+      reporteTour: m.reporteTour,
+      enAttenteExcedentTour: m.enAttenteExcedentTour,
+      utilisateurId: m.utilisateurId,
+      statutTour: m.statut,
+    })),
+    tours: dto.tours.map((t) => ({
+      id: t.id,
+      numero: t.numero,
+      estOuvert: t.status === 'Ouvert',
+      beneficiaireNom: t.beneficiaire?.nom ?? '',
     })),
     tourActuel: tour
       ? {
@@ -125,11 +152,39 @@ function mapToTontineDetail(dto: BackendTontineDetailsDto): TontineDetail {
           dateOuverture: tour.dateOuverture,
           dateCloture: tour.dateLimite,
           estOuvert: true,
-          nombrePaiementsRecus: payeurs.filter((m) => m.statut === 'paye').length,
-          nombrePaiementsAttendus: payeurs.length,
+          nombrePaiementsRecus: tour.nombrePayes ?? payeurs.filter((m) => m.statut === 'paye').length,
+          nombrePaiementsAttendus: tour.nombreAttendus ?? payeurs.length,
         }
       : null,
   };
+}
+
+/** A payment of the tontine, as every member sees it (GET /tontines/{id}/versements). */
+export interface VersementTontine {
+  id: string;
+  montant: number;
+  payeurId: string;
+  payeurNom: string;
+  tourId: string;
+  tourNumero: number | null;
+  status: 'en_attente' | 'confirme' | 'rejete';
+  reference: string | null;
+  dateCreation: string;
+  dateConfirmation: string | null;
+  /** What the declarant gave as proof (method · reference). */
+  preuve: string | null;
+  /** Reason of a rejection. */
+  motif: string | null;
+}
+
+export interface DeclarationVersement {
+  tontineId: string;
+  tourId: string;
+  /** Omitted: the caller declares their own payment (bureau members may declare for anyone). */
+  membreId?: string;
+  montant: number;
+  moyen: string;
+  reference?: string;
 }
 
 // ─── Service ───────────────────────────────────────────────────────────────────
@@ -219,8 +274,42 @@ export const tontineService = {
    * POST /tontines/rejoindre
    * Join a tontine using an invitation code.
    */
-  async rejoindreParCode(data: RejoindreParCodeRequest): Promise<void> {
-    await apiClient.post('/tontines/rejoindre', data);
+  /** Returns 'actif' (draft tontine) or 'en_attente' (started tontine: the gestionnaire must approve). */
+  async rejoindreParCode(data: RejoindreParCodeRequest): Promise<'actif' | 'en_attente'> {
+    const response = await apiClient.post<{ statut: 'actif' | 'en_attente' }>('/tontines/rejoindre', data);
+    return response.data.statut;
+  },
+
+  /** Every payment of the tontine (all members, all rounds), newest first. */
+  async getVersementsTontine(tontineId: string): Promise<VersementTontine[]> {
+    const tous: VersementTontine[] = [];
+    for (let page = 1; ; page++) {
+      const { data } = await apiClient.get<{ items: VersementTontine[]; totalPages: number }>(
+        `/tontines/${tontineId}/versements`, { params: { page, pageSize: 100 } },
+      );
+      tous.push(...data.items.map((v) => ({ ...v, preuve: v.preuve ?? null, motif: v.motif ?? null })));
+      if (page >= data.totalPages) return tous;
+    }
+  },
+
+  /** A member declares a payment made outside the app; it waits for the trésorier's validation. */
+  async declarerVersement(d: DeclarationVersement): Promise<string> {
+    const { data } = await apiClient.post<{ versementId: string }>('/versements/manuel', d);
+    return data.versementId;
+  },
+
+  /** Trésorier only: the money was received. */
+  async validerVersement(versementId: string): Promise<void> {
+    await apiClient.post(`/versements/${versementId}/valider`, {});
+  },
+
+  /** Trésorier only: rejection with a reason every member can read. */
+  async rejeterVersement(versementId: string, raison: string): Promise<void> {
+    await apiClient.post(`/versements/${versementId}/rejeter`, { raison });
+  },
+
+  async deciderAdhesion(tontineId: string, membreId: string, accepter: boolean): Promise<void> {
+    await apiClient.post(`/tontines/${tontineId}/membres/${membreId}/${accepter ? 'accepter' : 'refuser'}`);
   },
 
   /**

@@ -4,6 +4,8 @@ using Application.TontineManagement.Commands.ActivateTontine;
 using Application.TontineManagement.Commands.AddMember;
 using Application.TontineManagement.Commands.CloturerTour;
 using Application.TontineManagement.Commands.CreateTontine;
+using Application.TontineManagement.Commands.DeciderAdhesion;
+using Application.TontineManagement.Commands.ModifierReglesAdhesion;
 using Application.TontineManagement.Commands.EnvoyerMessage;
 using Application.TontineManagement.Commands.GenererCodeInvitation;
 using Application.TontineManagement.Services;
@@ -147,7 +149,6 @@ public class TontineController : ControllerBase
     /// <response code="400">Business rule violation (not enough members, wrong status).</response>
     /// <response code="404">Tontine not found.</response>
     [HttpPost("{id:guid}/activate")]
-    [Authorize(Roles = "Gestionnaire,Admin")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -180,7 +181,6 @@ public class TontineController : ControllerBase
     /// <response code="400">Business rule violation (round already open, no remaining members).</response>
     /// <response code="404">Tontine not found.</response>
     [HttpPost("{id:guid}/rounds/open")]
-    [Authorize(Roles = "Gestionnaire,Admin")]
     [ProducesResponseType(typeof(OpenRoundResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -215,7 +215,6 @@ public class TontineController : ControllerBase
     /// <response code="400">Business rule violation (round already closed, wrong status).</response>
     /// <response code="404">Tontine or round not found.</response>
     [HttpPost("{id:guid}/rounds/{roundId:guid}/close")]
-    [Authorize(Roles = "Gestionnaire,Admin")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -309,8 +308,10 @@ public class TontineController : ControllerBase
                 return Unauthorized(new { error = "User identity could not be determined." });
 
             var command = new RejoindreParCodeCommand(request.Code, request.MemberName, utilisateurId);
-            await _mediator.Send(command, cancellationToken);
-            return NoContent();
+            var statut = await _mediator.Send(command, cancellationToken);
+            // "actif": member right away (draft tontine). "en_attente": the tontine has started,
+            // the gestionnaire must approve the request.
+            return Ok(new { statut });
         }
         catch (InvalidOperationException ex)
         {
@@ -330,7 +331,6 @@ public class TontineController : ControllerBase
     /// <response code="400">Validation error or business rule violation.</response>
     /// <response code="404">Tontine or member not found.</response>
     [HttpPut("{id:guid}/membres/{membreId:guid}/suspendre")]
-    [Authorize(Roles = "Gestionnaire,Admin")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -393,7 +393,10 @@ public class TontineController : ControllerBase
 
     // ── GET /api/v1/tontines/{id}/tours/actuel ─────────────────────
     /// <summary>
-    /// Get the current (open) round details with payment progress.
+    /// Get the current (open) round details with payment progress, after the surplus carry-over.
+    /// Payer statuses: "Payé", "Payé partiellement", "En attente", "Bénéficiaire", "Non dû".
+    /// NombreAttendus / MontantAttendu count only the active members who owe the round; MontantCollecte is the
+    /// validated money after carry-over (see <see cref="TourActuelDto"/>).
     /// </summary>
     [HttpGet("{id:guid}/tours/actuel")]
     [ProducesResponseType(typeof(TourActuelDto), StatusCodes.Status200OK)]
@@ -415,7 +418,6 @@ public class TontineController : ControllerBase
     /// Send a custom message to all active members of a tontine (gestionnaire only).
     /// </summary>
     [HttpPost("{id:guid}/messages")]
-    [Authorize(Roles = "Gestionnaire,Admin")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -453,6 +455,28 @@ public class TontineController : ControllerBase
     [HttpGet("{id:guid}/export/pdf")]
     [ProducesResponseType(200)]
     [ProducesResponseType(404)]
+    // ── POST /api/v1/tontines/{id}/membres/{membreId}/accepter|refuser ─
+    /// <summary>Approve or refuse a membership request made while the tontine was active.</summary>
+    [HttpPost("{id:guid}/membres/{membreId:guid}/{decision:regex(^(accepter|refuser)$)}")]
+    [TontineAccess(NiveauAcces.Gestionnaire)]
+    public async Task<IActionResult> DeciderAdhesion(Guid id, Guid membreId, string decision, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new DeciderAdhesionCommand(id, membreId, decision == "accepter"), cancellationToken);
+        if (!result.IsSuccess)
+            return result.Error!.Contains("not found") ? NotFound(new { error = result.Error }) : BadRequest(new { error = result.Error });
+        return Ok(new { statut = decision == "accepter" ? "actif" : "refuse" });
+    }
+
+    // ── PUT /api/v1/tontines/{id}/regles ───────────────────────────
+    /// <summary>Late-joining rules: adhesionEnCours (Interdite | AvecValidation | Libre), rattrapageAdhesionTardive.</summary>
+    [HttpPut("{id:guid}/regles")]
+    [TontineAccess(NiveauAcces.Gestionnaire)]
+    public async Task<IActionResult> ModifierRegles(Guid id, [FromBody] ReglesTontineRequest r, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new ModifierReglesAdhesionCommand(id, r.AdhesionEnCours, r.RattrapageAdhesionTardive), cancellationToken);
+        return result.IsSuccess ? Ok(await _dashboard.GetTontineAsync(id, cancellationToken)) : BadRequest(new { error = result.Error });
+    }
+
     // ── GET /api/v1/tontines/{id}/details ──────────────────────────
     /// <summary>Tontine with members (and their status in the current round) and rounds.</summary>
     [HttpGet("{id:guid}/details")]
@@ -464,14 +488,15 @@ public class TontineController : ControllerBase
     }
 
     // ── GET /api/v1/tontines/{id}/versements ───────────────────────
+    /// <summary>Every payment of the tontine (declared, validated, rejected): readable by all members.</summary>
     [HttpGet("{id:guid}/versements")]
-    [TontineAccess(NiveauAcces.Gestionnaire)]
+    [TontineAccess(NiveauAcces.Membre)]
     public async Task<IActionResult> GetVersements(
         Guid id, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default)
         => Ok(await _dashboard.GetVersementsAsync(id, page, pageSize, cancellationToken));
 
     // ── GET /api/v1/tontines/{id}/tours/{tourId}/retardataires ─────
-    /// <summary>Active members (beneficiary excluded) with no pending or confirmed payment for the round.</summary>
+    /// <summary>Active members who owe the round and have not covered it (validated after surplus carry-over + pending).</summary>
     [HttpGet("{id:guid}/tours/{tourId:guid}/retardataires")]
     [TontineAccess(NiveauAcces.Gestionnaire)]
     public async Task<IActionResult> GetRetardataires(Guid id, Guid tourId, CancellationToken cancellationToken)
@@ -505,7 +530,7 @@ public class TontineController : ControllerBase
     public async Task<IActionResult> RelancerMembre(Guid id, Guid membreId, CancellationToken cancellationToken)
     {
         var count = await _dashboard.RelancerAsync(id, [membreId], cancellationToken);
-        return count == 0 ? NotFound(new { error = "Member not found or reminder not sent." }) : Ok(new { relances = count });
+        return count == 0 ? NotFound(new { error = "Aucun rappel envoyé : membre introuvable, ou rien n'est dû sur le tour en cours." }) : Ok(new { relances = count });
     }
 
     [TontineAccess(NiveauAcces.Gestionnaire)]
@@ -568,3 +593,4 @@ public sealed record SuspendreMembreRequest(string Motif);
 /// </summary>
 public sealed record EnvoyerMessageRequest(string Message);
 public sealed record RelancerRequest(List<Guid>? MembreIds);
+public sealed record ReglesTontineRequest(string AdhesionEnCours, bool RattrapageAdhesionTardive);

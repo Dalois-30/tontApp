@@ -12,6 +12,7 @@ import {
   ScrollView,
   RefreshControl,
   Alert,
+  Pressable,
 } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useFocusEffect } from '@react-navigation/native';
@@ -22,18 +23,20 @@ import { tontineService } from '../../services/tontineService';
 import { useAuthStore } from '../../store/authStore';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { PrimaryButton } from '../../components/PrimaryButton';
+import { Tuile } from '../../components/kit';
 import { ProgressBar } from '../../components/ProgressBar';
 import { MembreStatusBadge } from '../../components/MembreStatusBadge';
 import { CountdownTimer } from '../../components/CountdownTimer';
 import { TontineDetailSkeleton } from '../../components/SkeletonLoader';
-import { formatMontant } from '../../utils/format';
+import { formatMontant, libelleStatut, libellePeriodicite } from '../../utils/format';
 import {
   colors,
   spacing,
   fontSizes,
-  borderRadius,
 } from '../../config/theme';
 import { QUERY_STALE_TIME_MS, QUERY_CACHE_TIME_MS } from '../../config/constants';
+import { gouvernanceService } from '../../services/gouvernanceService';
+import { rolesTontine, monMembre, toursDus } from './tontine/logique';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'TontineDetail'>;
 
@@ -57,29 +60,39 @@ export function TontineDetailScreen({
     gcTime: QUERY_CACHE_TIME_MS,
   });
 
+  // Roles come from the tontine's bureau: the responsable runs it, the trésorier validates payments.
+  const { data: gouvernance, refetch: refetchGouvernance } = useQuery({
+    queryKey: ['gouvernance', 'tontines', tontineId],
+    queryFn: () => gouvernanceService.consulter('tontines', tontineId),
+  });
+  const { responsable, tresorier } = rolesTontine(gouvernance);
+  const { data: aValider, refetch: refetchAValider } = useQuery({
+    queryKey: ['versements-tontine', tontineId],
+    queryFn: () => tontineService.getVersementsTontine(tontineId),
+    enabled: tresorier,
+    select: (v) => v.filter((x) => x.status === 'en_attente').length,
+  });
+
   useFocusEffect(
     useCallback(() => {
       void refetch();
-    }, [refetch]),
+      void refetchGouvernance();
+      if (tresorier) void refetchAValider();
+    }, [refetch, refetchGouvernance, refetchAValider, tresorier]),
   );
 
-  const isGestionnaire = tontine?.gestionnaireId === userId;
+  const isGestionnaire = gouvernance ? responsable : tontine?.gestionnaireId === userId;
+  const moi = monMembre(tontine, userId);
+  const mesDus = toursDus(tontine, moi);
+  // A member declares for themself; the bureau declares for any member who owes a round.
+  const peutDeclarer = mesDus.length > 0
+    || ((isGestionnaire || tresorier) && !!tontine?.membres.some((m) => toursDus(tontine, m).length > 0));
 
-  // Cash model: money stays outside the app. The member hands the contribution to the
-  // gestionnaire, who records it and validates it (web dashboard); the member sees it here.
+  // Money stays outside the app: the member pays (cash, mobile money), declares it here, and the
+  // trésorier validates it once received. Every member sees every payment.
   const handleNavigatePaiement = useCallback(() => {
-    if (!tontine) return;
-    Alert.alert(
-      'Payer ma cotisation',
-      `Remettez ${formatMontant(tontine.montantCotisation)} à votre gestionnaire` +
-        (tontine.gestionnaireName ? ` (${tontine.gestionnaireName})` : '') +
-        ". Il enregistre le paiement, puis le valide : il apparaît alors « confirmé » dans l'historique de vos versements.",
-      [
-        { text: 'Voir mon historique', onPress: () => navigation.navigate('HistoriqueVersements', { tontineId }) },
-        { text: 'OK' },
-      ],
-    );
-  }, [navigation, tontineId, tontine]);
+    navigation.navigate('DeclarerVersement', { tontineId });
+  }, [navigation, tontineId]);
 
   const [activating, setActivating] = useState(false);
   const handleActiver = useCallback(() => {
@@ -132,19 +145,71 @@ export function TontineDetailScreen({
     navigation.navigate('HistoriqueVersements', { tontineId });
   }, [navigation, tontineId]);
 
+  const handleDemande = useCallback(
+    (member: TontineMember) => {
+      const decider = async (accepter: boolean) => {
+        try {
+          await tontineService.deciderAdhesion(tontineId, member.id, accepter);
+          await refetch();
+        } catch (e) {
+          const msg =
+            (e as { response?: { data?: { error?: string } } }).response?.data?.error ??
+            (e as Error).message;
+          Alert.alert('Action impossible', msg);
+        }
+      };
+      Alert.alert(
+        "Demande d'adhésion",
+        `${member.nom} souhaite rejoindre la tontine en cours. Accepté, il passera en dernier ` +
+          'dans l\'ordre des bénéficiaires et devra les cotisations des tours déjà ouverts.',
+        [
+          { text: 'Plus tard', style: 'cancel' },
+          { text: 'Refuser', style: 'destructive', onPress: () => void decider(false) },
+          { text: 'Accepter', onPress: () => void decider(true) },
+        ],
+      );
+    },
+    [tontineId, refetch],
+  );
+
   const renderMember = useCallback(
-    (member: TontineMember) => (
-      <View key={member.id} style={styles.memberRow}>
-        <View style={styles.memberInfo}>
-          <Text style={styles.memberName}>{member.nom}</Text>
-          <Text style={styles.memberPhone}>{member.telephone}</Text>
+    (member: TontineMember) => {
+      const demande = member.statutPaiement === 'adhesion_en_attente';
+      const row = (
+        <View style={styles.memberRow}>
+          <View style={styles.memberInfo}>
+            <Text style={styles.memberName}>{member.nom}</Text>
+            <Text style={styles.memberPhone}>{member.telephone}</Text>
+            {member.resteDu ? (
+              <Text style={styles.memberDue}>
+                Reste dû : {formatMontant(member.resteDu)} (tours {member.toursImpayes?.join(', ')})
+              </Text>
+            ) : null}
+            {(member.avance ?? 0) > 0 ? (
+              <Text style={styles.memberPhone}>Avance : {formatMontant(member.avance ?? 0)} (couvrira les prochains tours)</Text>
+            ) : null}
+            {(member.enAttenteExcedent ?? 0) - (member.enAttenteExcedentTour ?? 0) > 0 ? (
+              <Text style={styles.memberPhone}>
+                À valider au-delà du dû (autres tours) : {formatMontant((member.enAttenteExcedent ?? 0) - (member.enAttenteExcedentTour ?? 0))}
+              </Text>
+            ) : null}
+          </View>
+          {member.statutPaiement ? (
+            <MembreStatusBadge statut={member.statutPaiement} reste={member.resteTour} aValider={member.enAttenteTour}
+              reporte={member.reporteTour} excedent={member.enAttenteExcedentTour} />
+          ) : null}
         </View>
-        {member.statutPaiement ? (
-          <MembreStatusBadge statut={member.statutPaiement} />
-        ) : null}
-      </View>
-    ),
-    [],
+      );
+      return demande && isGestionnaire ? (
+        <Pressable key={member.id} onPress={() => handleDemande(member)} accessibilityRole="button"
+          accessibilityLabel={`Demande d'adhésion de ${member.nom}`}>
+          {row}
+        </Pressable>
+      ) : (
+        <View key={member.id}>{row}</View>
+      );
+    },
+    [isGestionnaire, handleDemande],
   );
 
   if (isLoading) {
@@ -192,7 +257,7 @@ export function TontineDetailScreen({
 
       <View style={styles.infoRow}>
         <Text style={styles.label}>Statut</Text>
-        <Text style={styles.value}>{tontine.status}</Text>
+        <Text style={styles.value}>{libelleStatut(tontine.status)}</Text>
       </View>
       <View style={styles.infoRow}>
         <Text style={styles.label}>Cotisation</Text>
@@ -202,11 +267,15 @@ export function TontineDetailScreen({
       </View>
       <View style={styles.infoRow}>
         <Text style={styles.label}>Fréquence</Text>
-        <Text style={styles.value}>{tontine.frequence}</Text>
+        <Text style={styles.value}>{libellePeriodicite(tontine.frequence)}</Text>
       </View>
       <View style={styles.infoRow}>
-        <Text style={styles.label}>Gestionnaire</Text>
-        <Text style={styles.value}>{tontine.gestionnaireName}</Text>
+        <Text style={styles.label}>Responsable</Text>
+        <Text style={styles.value}>{gouvernance?.bureau.responsableNom ?? tontine.gestionnaireName}</Text>
+      </View>
+      <View style={styles.infoRow}>
+        <Text style={styles.label}>Trésorier</Text>
+        <Text style={styles.value}>{gouvernance?.bureau.tresorierNom ?? tontine.gestionnaireName}</Text>
       </View>
 
       {tour ? (
@@ -229,13 +298,6 @@ export function TontineDetailScreen({
             />
           ) : null}
 
-          <PrimaryButton
-            title="💵 Payer ma cotisation"
-            onPress={handleNavigatePaiement}
-            disabled={!tour.estOuvert}
-            style={styles.actionButton}
-          />
-
           {isGestionnaire ? (
             <PrimaryButton
               title="Gérer le tour"
@@ -246,6 +308,15 @@ export function TontineDetailScreen({
         </View>
       ) : null}
 
+      {/* Declaring is possible whenever a round is due, even with no open round (arrears). */}
+      {peutDeclarer ? (
+        <PrimaryButton
+          title={mesDus.length > 0 ? '💵 Déclarer ma cotisation' : '💵 Déclarer un paiement'}
+          onPress={handleNavigatePaiement}
+          style={styles.actionButton}
+        />
+      ) : null}
+
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>
           Membres ({tontine.membres?.length ?? 0})
@@ -253,19 +324,21 @@ export function TontineDetailScreen({
         {tontine.membres?.map(renderMember)}
       </View>
 
-      {isGestionnaire && tontine.status === 'Draft' ? (
+      {isGestionnaire && (tontine.status === 'Draft' || tontine.status === 'Active') ? (
         <>
           <PrimaryButton
             title="📨 Inviter des membres"
             onPress={handleNavigateInvitation}
             style={styles.actionButton}
           />
+          {tontine.status === 'Draft' ? (
           <PrimaryButton
             title="🚀 Activer la tontine"
             onPress={handleActiver}
             disabled={activating}
             style={styles.gestionnaireButton}
           />
+          ) : null}
         </>
       ) : null}
 
@@ -274,6 +347,21 @@ export function TontineDetailScreen({
         onPress={handleNavigateHistorique}
         style={styles.actionButton}
       />
+
+      <View style={{ marginTop: 24 }}>
+        {tontine.status !== 'Draft' ? (
+          <Tuile titre="Tous les versements"
+            sousTitre={tresorier ? 'Valider ou rejeter les paiements déclarés' : 'Paiements déclarés, validés et rejetés de tous les membres'}
+            compteur={tresorier ? aValider : undefined}
+            onPress={() => navigation.navigate('TontineVersements', { tontineId, aValider: tresorier && !!aValider })} />
+        ) : null}
+        <Tuile titre="Bureau et votes" sousTitre="Responsable, trésorier, votes en cours"
+          onPress={() => navigation.navigate('Gouvernance', { type: 'tontines', id: tontineId })} />
+        <Tuile titre="Rapports de séance" sousTitre="Comptes rendus et décisions des réunions"
+          onPress={() => navigation.navigate('Seances', { type: 'tontines', id: tontineId })} />
+        <Tuile titre="Historique de la tontine" sousTitre="Paiements, rôles, votes et séances"
+          onPress={() => navigation.navigate('Chronologie', { type: 'tontines', id: tontineId })} />
+      </View>
     </ScrollView>
   );
 }
@@ -339,6 +427,11 @@ const styles = StyleSheet.create({
   gestionnaireButton: {
     marginTop: spacing.sm,
     backgroundColor: colors.secondary,
+  },
+  memberDue: {
+    fontSize: fontSizes.sm,
+    color: '#8A4B00',
+    marginTop: 2,
   },
   memberRow: {
     flexDirection: 'row',
