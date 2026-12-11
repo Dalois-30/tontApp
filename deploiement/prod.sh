@@ -212,6 +212,7 @@ nettoyer_images() {  # garde les images en service et celles de .images-preceden
     ref=$(env_get "$var"); depot=${ref%%@*}; depot=${depot%:*}
     [ -n "$depot" ] || continue
     while read -r ligne; do
+      # shellcheck disable=SC2015  # voulu : ligne vide ou sans empreinte → suivante
       [ -n "$ligne" ] && [ "${ligne##*@}" != "<none>" ] || continue
       if ! grep -q "@${ligne##*@}\$" <<<"$(printf '%s\n' "${garder[@]}")"; then
         if docker image rm "$ligne" >/dev/null 2>&1; then echo "  supprimée : $ligne"; fi

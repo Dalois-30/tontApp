@@ -17,8 +17,8 @@
 # ne fait que les tests. Un seul déploiement à la fois (concurrency) : si plusieurs pushes arrivent
 # pendant un déploiement, seul le plus récent attend ; ceux d'entre les deux sont annulés sans tourner.
 #
-# Machine : variable de dépôt TONTAPP_RUNNER (JSON, ex. ["self-hosted","tontapp"]) ; absente :
-# ubuntu-latest.
+# Machine : variable de dépôt TONTAPP_RUNNER (JSON, ex. ["self-hosted","tontapp"] : runner
+# auto-hébergé du poste, DEPLOIEMENT.md §7) ; absente : ubuntu-latest.
 #
 # Secrets (environnement « production ») :
 #   DEPLOY_SSH_HOST, DEPLOY_SSH_USER, DEPLOY_SSH_PRIVATE_KEY, DEPLOY_SSH_PORT  connexion au serveur
@@ -64,6 +64,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      # Préfixe des conteneurs, du réseau et de l'étiquette de l'essai arm64 : propre au run.
+      ESSAI: essai-tontapp-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.composant }}
     strategy:
       fail-fast: true
       matrix:
@@ -117,6 +120,7 @@ jobs:
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
+          # Builder dédié au travail, supprimé avec son cache à la fin (disque du runner du poste).
           cleanup: true
 
       - name: Image déjà publiée ?
@@ -171,45 +175,95 @@ jobs:
 
       # Première exécution des images arm64 avant la production : sous QEMU, avec PostgreSQL et Redis
       # arm64 sur un réseau Docker du travail. API : /health 200 ; tableau de bord : /login 200.
+      # Poste partagé (runner auto-hébergé) : noms et étiquette propres au run ($ESSAI), ports hôte
+      # choisis par Docker sur 127.0.0.1, conteneurs, volumes, réseau et images supprimés à l'étape
+      # suivante, même en cas d'échec ou d'annulation. Jamais de nettoyage Docker global.
       - name: Essai de l'image arm64
         if: steps.existante.outputs.digest == ''
         env:
           COMPOSANT: ${{ matrix.composant }}
-          IMAGE: ${{ steps.etiquette.outputs.ref }}@${{ steps.construction.outputs.digest }}
+          # Dépôt@empreinte sans étiquette (REGISTRE : env du workflow) : référence que docker image rm accepte.
+          IMAGE: ${{ env.REGISTRE }}/${{ matrix.composant }}@${{ steps.construction.outputs.digest }}
         run: |
           set -euo pipefail
-          nettoyer() { docker rm -f essai-pg essai-redis essai-api essai-web >/dev/null 2>&1 || true
-                       docker network rm essai >/dev/null 2>&1 || true; }
-          trap nettoyer EXIT
-          attendre() {  # $1 = URL, $2 = conteneur ; 200 attendu en 10 minutes au plus
+          # Images de service arm64 tirées par empreinte, jamais par étiquette : sur un Docker sans
+          # magasin multi-plateforme (overlay2), tirer postgres:16-alpine en arm64 remplacerait
+          # l'image amd64 du même nom utilisée sur le poste (tests, développement).
+          arm64() {
+            docker buildx imagetools inspect --raw "$1" | jq -er '[.manifests[]
+              | select(.platform.os == "linux" and .platform.architecture == "arm64"
+                       and (.platform.variant // "v8") == "v8")][0].digest'
+          }
+          images=("$IMAGE")
+          if [ "$COMPOSANT" = api ]; then
+            PG="postgres@$(arm64 postgres:16-alpine)"
+            REDIS="redis@$(arm64 redis:7-alpine)"
+            images+=("$PG" "$REDIS")
+          fi
+          # Pour le nettoyage : seulement les images absentes du poste avant l'essai (tirées par ce run).
+          : > "$RUNNER_TEMP/essai-images"
+          for i in "${images[@]}"; do
+            docker image inspect "$i" >/dev/null 2>&1 || echo "$i" >> "$RUNNER_TEMP/essai-images"
+          done
+          lancer() { docker run -d --label "tontapp.essai=$ESSAI" --network "$ESSAI" --platform linux/arm64 "$@" >/dev/null; }
+          arrete() {  # $1 = conteneur : vrai (avec code de sortie et journaux) s'il ne tourne plus
+            [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ] && return 1
+            echo "::error::$1 s'est arrêté (code de sortie : $(docker inspect -f '{{.State.ExitCode}}' "$1" 2>/dev/null))"
+            docker logs "$1" 2>&1 | tail -100
+          }
+          attendre() {  # $1 = conteneur, $2 = port du conteneur, $3 = chemin ; 200 attendu en 10 minutes au plus
+            if arrete "$1"; then return 1; fi
+            adresse=$(docker port "$1" "$2/tcp" 2>/dev/null | head -n1 || true)
+            if [ -z "$adresse" ]; then
+              echo "::error::$1 n'expose pas le port $2"; docker logs "$1" 2>&1 | tail -100; return 1
+            fi
+            url="http://$adresse$3"; code=""
             for _ in $(seq 1 120); do
-              code=$(curl -s -o /dev/null -w '%{http_code}' "$1" || true)
-              [ "$code" = 200 ] && { echo "$1 : 200"; return 0; }
+              if arrete "$1"; then return 1; fi
+              code=$(curl -s -o /dev/null -w '%{http_code}' "$url" || true)
+              [ "$code" = 200 ] && { echo "$url : 200"; return 0; }
               sleep 5
             done
-            echo "::error::$1 ne répond pas 200 (dernier code : $code)"; docker logs "$2" 2>&1 | tail -100; return 1
+            echo "::error::$3 ne répond pas 200 (dernier code : $code)"; docker logs "$1" 2>&1 | tail -100; return 1
           }
-          docker network create essai >/dev/null
+          docker network create --label "tontapp.essai=$ESSAI" "$ESSAI" >/dev/null
           case "$COMPOSANT" in
             api)
-              docker run -d --name essai-pg --network essai --platform linux/arm64 \
-                -e POSTGRES_DB=tontinesapp -e POSTGRES_USER=tontapp -e POSTGRES_PASSWORD=essai0123 postgres:16-alpine
-              docker run -d --name essai-redis --network essai --platform linux/arm64 \
-                redis:7-alpine redis-server --requirepass essairedis
-              for _ in $(seq 1 60); do docker exec essai-pg pg_isready -U tontapp -d tontinesapp >/dev/null 2>&1 && break; sleep 3; done
-              docker run -d --name essai-api --network essai --platform linux/arm64 -p 127.0.0.1:18080:8080 \
+              lancer --name "$ESSAI-pg" --network-alias pg \
+                -e POSTGRES_DB=tontinesapp -e POSTGRES_USER=tontapp -e POSTGRES_PASSWORD=essai0123 "$PG"
+              lancer --name "$ESSAI-redis" --network-alias redis "$REDIS" redis-server --requirepass essairedis
+              for _ in $(seq 1 60); do docker exec "$ESSAI-pg" pg_isready -U tontapp -d tontinesapp >/dev/null 2>&1 && break; sleep 3; done
+              lancer --name "$ESSAI-api" -p 127.0.0.1::8080 \
                 -e ASPNETCORE_ENVIRONMENT=Production -e DOTNET_EnableWriteXorExecute=0 \
-                -e "ConnectionStrings__DefaultConnection=Host=essai-pg;Database=tontinesapp;Username=tontapp;Password=essai0123" \
-                -e "ConnectionStrings__HangfireConnection=Host=essai-pg;Database=tontinesapp;Username=tontapp;Password=essai0123" \
-                -e "ConnectionStrings__Redis=essai-redis:6379,password=essairedis,abortConnect=false" \
+                -e "ConnectionStrings__DefaultConnection=Host=pg;Database=tontinesapp;Username=tontapp;Password=essai0123" \
+                -e "ConnectionStrings__HangfireConnection=Host=pg;Database=tontinesapp;Username=tontapp;Password=essai0123" \
+                -e "ConnectionStrings__Redis=redis:6379,password=essairedis,abortConnect=false" \
                 -e Jwt__Secret=essai0123456789essai0123456789essai -e Proxy__ReseauxDeConfiance__0=127.0.0.1/32 \
                 "$IMAGE"
-              attendre http://127.0.0.1:18080/health essai-api ;;
+              attendre "$ESSAI-api" 8080 /health ;;
             dashboard)
-              docker run -d --name essai-web --platform linux/arm64 -p 127.0.0.1:13000:3000 \
+              lancer --name "$ESSAI-web" -p 127.0.0.1::3000 \
                 -e JWT_SECRET=essai0123456789essai0123456789essai -e API_URL=http://127.0.0.1:1 "$IMAGE"
-              attendre http://127.0.0.1:13000/login essai-web ;;
+              attendre "$ESSAI-web" 3000 /login ;;
           esac
+
+      - name: Nettoyage de l'essai arm64
+        if: always() && steps.existante.outputs.digest == ''
+        # Seulement ce que l'essai de ce run a créé (étiquette tontapp.essai=$ESSAI) : conteneurs avec
+        # leurs volumes anonymes (-v), réseau, images tirées par l'essai (pas celles déjà sur le poste).
+        run: |
+          docker ps -aq --filter "label=tontapp.essai=$ESSAI" | xargs -r docker rm -fv >/dev/null || true
+          docker network ls -q --filter "label=tontapp.essai=$ESSAI" | xargs -r docker network rm >/dev/null || true
+          if [ -f "$RUNNER_TEMP/essai-images" ]; then
+            while read -r i; do
+              docker image rm "$i" >/dev/null 2>&1 || echo "::warning::image d'essai non supprimée : $i"
+            done < "$RUNNER_TEMP/essai-images"
+            rm -f "$RUNNER_TEMP/essai-images"
+          fi
+          restes=$( { docker ps -aq --filter "label=tontapp.essai=$ESSAI"; docker network ls -q --filter "label=tontapp.essai=$ESSAI"; } | wc -l)
+          if [ "$restes" -ne 0 ]; then
+            echo "::warning::$restes conteneur(s) ou réseau(x) $ESSAI restent sur le poste (DEPLOIEMENT.md §7)"
+          fi
 
       - name: Référence épinglée
         env:

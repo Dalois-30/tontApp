@@ -14,6 +14,12 @@ on:
         type: boolean
         default: false
 
+# Machine : variable de dépôt TONTAPP_RUNNER (JSON), par exemple ["self-hosted","tontapp"] pour le
+# runner auto-hébergé du poste (DEPLOIEMENT.md §7) ; absente : ubuntu-latest. Une pull request venant
+# d'une fourche tourne toujours sur ubuntu-latest : jamais de code extérieur sur le poste. Les travaux
+# qui demandent des outils absents du poste (pip hors PEP 668, shellcheck) tournent dans un conteneur
+# Debian, identique sur les deux, et rendent leurs fichiers au compte du runner à la fin.
+
 # One run per branch: a push and its pull request (same head branch) do not both run; a newer push cancels the older run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
@@ -21,15 +27,23 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(vars.TONTAPP_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
 
     steps:
+      # Sans identifiants : la post-étape de checkout (en root, après la restitution des fichiers)
+      # n'a rien à réécrire dans .git.
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
+      # Dans le cache d'outils du runner : le défaut Linux (/usr/share/dotnet) demande root sur le poste.
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
+        env:
+          # Vide sur les runners GitHub : .NET préinstallé dans /usr/share/dotnet, rien à télécharger.
+          DOTNET_INSTALL_DIR: ${{ runner.environment == 'self-hosted' && format('{0}/dotnet', runner.tool_cache) || '' }}
         with:
           dotnet-version: '10.0.x'
 
@@ -39,7 +53,8 @@ jobs:
       - name: Build
         run: dotnet build tontApp.slnx --configuration Release --no-restore
 
-      # Inclut tests/ApiTests : Testcontainers démarre PostgreSQL et Redis sur le Docker du runner.
+      # Inclut tests/ApiTests : Testcontainers démarre PostgreSQL et Redis sur le Docker du runner, avec
+      # des noms et des ports hôte aléatoires, supprimés à la fin par Ryuk (sans conflit sur le poste).
       - name: Test with Coverage
         run: |
           dotnet test tontApp.slnx \
@@ -50,8 +65,11 @@ jobs:
             --results-directory ./coverage \
             -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
 
+      # Outil installé dans $RUNNER_TEMP (vidé à chaque travail), pas dans ~/.dotnet/tools du poste.
       - name: Install ReportGenerator
-        run: dotnet tool install -g dotnet-reportgenerator-globaltool
+        run: |
+          dotnet tool install --tool-path "$RUNNER_TEMP/outils" dotnet-reportgenerator-globaltool
+          echo "$RUNNER_TEMP/outils" >> "$GITHUB_PATH"
 
       - name: Generate Coverage Report
         run: |
@@ -66,16 +84,6 @@ jobs:
       - name: Check Domain Coverage Threshold
         run: python3 scripts/check-domain-coverage.py 70
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Test Python scripts (import de classeur)
-        run: |
-          python3 -m pip install --quiet openpyxl pytest
-          python3 -m pytest -q -p no:cacheprovider scripts/test_import_classeur.py
-
       - name: Upload Coverage Report
         if: always()
         uses: actions/upload-artifact@v4
@@ -83,13 +91,51 @@ jobs:
           name: coverage-report
           path: ./coverage/report/
 
-  # Scripts de déploiement : shellcheck et tests de prod.sh (faux docker, scripts/test-prod-sh.sh).
+  # Scripts Python (import de classeur) : pip dans un conteneur, jamais dans le Python du poste (PEP 668).
+  python:
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(vars.TONTAPP_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    container: python:3.12-bookworm
+    env:
+      PYTHONDONTWRITEBYTECODE: 1
+      PIP_NO_CACHE_DIR: 1
+      PIP_ROOT_USER_ACTION: ignore
+      PIP_DISABLE_PIP_VERSION_CHECK: 1
+    steps:
+      # Sans identifiants : la post-étape de checkout (en root, après la restitution des fichiers)
+      # n'a rien à réécrire dans .git.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Test Python scripts (import de classeur)
+        run: |
+          python -m pip install --quiet openpyxl pytest
+          python -m pytest -q -p no:cacheprovider scripts/test_import_classeur.py
+
+      - name: Rendre l'espace de travail au compte du runner
+        if: always()
+        # Le conteneur écrit en root : sur le runner du poste, le travail suivant échouerait sur ces
+        # fichiers. Propriétaire : celui de _work (/__w), monté depuis l'hôte.
+        run: |
+          o=$(stat -c '%u:%g' /__w)
+          for p in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$HOME"; do
+            if [ -e "$p" ]; then chown -R "$o" "$p"; fi
+          done
+
+  # Scripts de déploiement : shellcheck et tests de prod.sh (faux docker, scripts/test-prod-sh.sh),
+  # dans un conteneur Debian (bash, coreutils, awk, diffutils, gzip) avec shellcheck installé par apt.
   deploiement:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(vars.TONTAPP_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    container: debian:bookworm-slim
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Installer shellcheck
+        run: apt-get update && apt-get install -y --no-install-recommends shellcheck
 
       - name: Shellcheck
         run: shellcheck deploiement/prod.sh publier.sh scripts/test-prod-sh.sh
@@ -97,9 +143,19 @@ jobs:
       - name: Tests de prod.sh
         run: bash scripts/test-prod-sh.sh
 
+      - name: Rendre l'espace de travail au compte du runner
+        if: always()
+        # Le conteneur écrit en root : sur le runner du poste, le travail suivant échouerait sur ces
+        # fichiers. Propriétaire : celui de _work (/__w), monté depuis l'hôte.
+        run: |
+          o=$(stat -c '%u:%g' /__w)
+          for p in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$HOME"; do
+            if [ -e "$p" ]; then chown -R "$o" "$p"; fi
+          done
+
   # Web (dashboard) et mobile : typage, lint et tests unitaires, avec la version de Node de .nvmrc.
   front:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(vars.TONTAPP_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -159,6 +215,8 @@ jobs:
   # APK Android debug : projet natif régénéré (prebuild --clean), bundle embarqué, APK en artefact.
   android-apk:
     if: ${{ !inputs.deploiement }}
+    # Toujours sur ubuntu-latest : SDK Android et caches Gradle n'ont rien à faire sur le poste (ce
+    # travail ne tourne pas au déploiement).
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: [ front ]
@@ -219,16 +277,19 @@ jobs:
 
   docker-build:
     if: ${{ !inputs.deploiement }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(vars.TONTAPP_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
-    needs: [ build-and-test, front ]
+    needs: [ build-and-test, python, front ]
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Builder dédié au travail, supprimé avec son cache à la fin (disque du runner du poste).
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
+        with:
+          cleanup: true
 
       - name: Build API image
         uses: docker/build-push-action@v6

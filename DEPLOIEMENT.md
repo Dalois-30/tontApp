@@ -4,7 +4,7 @@ tontApp de l'association « Projet Jeunesse Lumière Santé et Vie » : **https:
 
 ```
 poste ──./publier.sh──▶ pronto625/tontapp (branche deploy)
-                        └─ GitHub Actions (.github/workflows/deployer.yml)
+                        └─ GitHub Actions (.github/workflows/deployer.yml ; runner du poste, §7)
                            1. tests (.github/workflows/ci.yml)
                            2. images linux/arm64 → ghcr.io/pronto625/tontapp/{api,dashboard}
                            3. dépôt de docker-compose.yml + prod.sh dans ~/tontapp/.arrivee/ (scp)
@@ -157,8 +157,8 @@ Il pousse `HEAD` sur `pronto:deploy`. Le workflow « deployer » (onglet *Action
 `pronto625/tontapp`) :
 
 1. lance les travaux de `ci.yml` suivants : `build-and-test` (compilation et tests .NET, API sur
-   conteneurs, seuil de couverture du domaine), `deploiement` (shellcheck et
-   `scripts/test-prod-sh.sh`), `front` (typage, lint, tests et construction du tableau de bord ;
+   conteneurs, seuil de couverture du domaine), `python` (tests de l'import de classeur),
+   `deploiement` (shellcheck et `scripts/test-prod-sh.sh`), `front` (typage, lint, tests et construction du tableau de bord ;
    typage, lint, tests et bundle du mobile). `android-apk` et `docker-build` ne tournent pas ;
 2. calcule l'étiquette de chaque image d'après son contenu (`src/` et les fichiers de construction
    de la racine pour l'API, `dashboard/` pour le tableau de bord, plus `deploiement/epoque`) ; une
@@ -268,3 +268,160 @@ gunzip -c /var/backups/tontapp/tontapp-AAAA-MM-JJ_HHMMSS.sql.gz \
 Si les images en service sont plus récentes que la sauvegarde, l'API rejoue ses migrations au
 démarrage. Restauration sur un serveur neuf : refaire le §1, remettre le `.env` sauvegardé
 (`env-*.sauvegarde`), déployer (§2), puis restaurer comme ci-dessus.
+
+## 7. Runner auto-hébergé sur le poste de développement
+
+Les travaux des workflows `ci` et `deployer` choisissent leur machine par la **variable de dépôt
+`TONTAPP_RUNNER`** (JSON) :
+
+| `TONTAPP_RUNNER` | Machine |
+|---|---|
+| `["self-hosted","tontapp"]` | le runner installé sur le poste de développement (étiquette `tontapp`) |
+| absente | `ubuntu-latest` (runners GitHub, minutes du compte) |
+
+Elle est définie sur `pronto625/tontapp`, pas sur le dépôt d'origine, qui garde `ubuntu-latest`.
+Une pull request venant d'une fourche tourne toujours sur `ubuntu-latest`. Sur les deux machines,
+les tests Python tournent dans un conteneur `python:3.12-bookworm` (le Python du poste n'est pas
+utilisé : PEP 668), shellcheck et les tests de `prod.sh` dans un conteneur `debian:bookworm-slim`
+(shellcheck installé par apt). .NET et Node s'installent dans le cache d'outils du runner
+(`_work/_tool`), ReportGenerator dans le dossier temporaire du travail.
+
+**Prérequis du poste** : Linux x64, Docker avec buildx, `git`, `jq`, `curl`, `python3` (contrôle
+du seuil de couverture, bibliothèque standard seulement), un compte membre du groupe `docker`, et
+`gh` connecté avec un compte **administrateur** de `pronto625/tontapp` (jetons d'enregistrement et
+variable de dépôt).
+
+Groupe `docker` : après `sudo usermod -aG docker "$USER"`, le service ne le voit qu'après une
+nouvelle connexion du compte, ou un redémarrage du gestionnaire de services utilisateur
+(`sudo systemctl restart user@$(id -u)`). Vérifier ce que voit le service :
+`systemd-run --user --wait --pipe --quiet id -nG` (doit contenir `docker`).
+
+**Deux runners sur le même poste** : celui d'agri (`~/actions-runner-agri`, étiquette `agri`) et
+celui de tontApp (`~/actions-runner-tontapp`, étiquette `tontapp`) sont deux installations et deux
+services distincts, chacun enregistré sur son seul dépôt. Ils peuvent travailler en même temps : le
+processeur, la mémoire, le disque et la bande passante du poste sont partagés. Leurs conteneurs ne
+se gênent pas : ceux des tests .NET (Testcontainers) ont des noms et des ports aléatoires, ceux de
+l'essai arm64 des noms propres au run et des ports choisis par Docker, et chaque travail a son
+propre builder buildx.
+
+**Installer** (une fois, sous le compte qui fera tourner le runner) :
+
+```bash
+mkdir -p ~/actions-runner-tontapp && cd ~/actions-runner-tontapp
+v=$(gh api repos/actions/runner/releases/latest --jq .tag_name | tr -d v)
+curl -fsSLo runner.tgz "https://github.com/actions/runner/releases/download/v$v/actions-runner-linux-x64-$v.tar.gz"
+# SHA-256 publiée avec la version (notes de version) : refuser l'archive si elle diffère.
+sha=$(gh api "repos/actions/runner/releases/tags/v$v" --jq .body \
+  | sed -n 's/.*<!-- BEGIN SHA linux-x64 -->\([0-9a-f]\{64\}\)<!-- END SHA linux-x64 -->.*/\1/p')
+echo "$sha  runner.tgz" | sha256sum -c - && tar xzf runner.tgz && rm runner.tgz   # « runner.tgz: OK » sinon rien n'est extrait
+# Jeton d'enregistrement (valable une heure) :
+jeton=$(gh api -X POST repos/pronto625/tontapp/actions/runners/registration-token --jq .token)
+./config.sh --unattended --url https://github.com/pronto625/tontapp --token "$jeton" \
+  --name "tontapp-$(hostname -s)" --labels tontapp --work _work
+```
+
+**Démarrer** comme service `systemd --user` (redémarre seul, tourne sans session ouverte grâce à
+`enable-linger`, et se reconnecte seul à GitHub quand le réseau revient) :
+
+```bash
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/actions-runner-tontapp.service <<'EOF'
+[Unit]
+Description=Runner GitHub Actions tontapp (pronto625/tontapp)
+
+[Service]
+WorkingDirectory=%h/actions-runner-tontapp
+ExecStart=%h/actions-runner-tontapp/run.sh
+Restart=always
+RestartSec=10
+KillSignal=SIGINT
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now actions-runner-tontapp
+loginctl show-user "$USER" --property=Linger     # Linger=yes : déjà fait (runner agri)
+sudo loginctl enable-linger "$USER"              # sinon, une fois
+journalctl --user -u actions-runner-tontapp -f   # « Listening for Jobs »
+```
+
+Le runner doit apparaître **Idle** dans *Settings → Actions → Runners* de `pronto625/tontapp`.
+Puis :
+
+```bash
+gh variable set TONTAPP_RUNNER -R pronto625/tontapp --body '["self-hosted","tontapp"]'
+gh variable get TONTAPP_RUNNER -R pronto625/tontapp | python3 -m json.tool   # doit être du JSON valide
+```
+
+La valeur doit être du **JSON valide**, exactement `["self-hosted","tontapp"]` (guillemets doubles,
+entourés de guillemets simples pour le shell). Une valeur invalide (`[self-hosted,tontapp]`,
+`self-hosted`…) fait échouer `fromJSON` : plus aucun workflow ne démarre, sur aucune machine, tant
+qu'elle n'est pas corrigée ou supprimée.
+
+**Revenir aux runners GitHub** (poste indisponible, minutes de nouveau disponibles) :
+
+```bash
+gh variable delete TONTAPP_RUNNER -R pronto625/tontapp
+```
+
+Le déploiement suivant repart sur `ubuntu-latest`, sans autre changement. Pour retirer le runner :
+`systemctl --user disable --now actions-runner-tontapp`, puis
+`./config.sh remove --token "$(gh api -X POST repos/pronto625/tontapp/actions/runners/remove-token --jq .token)"`.
+
+**Après un travail interrompu** (runner tué, poste éteint en plein travail), les étapes finales
+n'ont pas tourné : des fichiers appartenant à root (écrits dans les conteneurs) peuvent bloquer le
+checkout suivant, et le builder buildx ou les conteneurs de l'essai arm64 peuvent rester. Les
+récupérer, sans rien toucher d'autre :
+
+```bash
+sudo chown -R "$USER:$(id -gn)" ~/actions-runner-tontapp/_work
+docker buildx ls                    # builders laissés : builder-<identifiant>
+docker buildx rm builder-<identifiant>
+docker ps -a --filter label=tontapp.essai --format '{{.Names}}'   # conteneurs essai-tontapp-…
+docker rm -fv <conteneur>…
+docker network ls --filter label=tontapp.essai
+docker network rm <réseau>…
+# Images arm64 de l'essai laissées (image testée, postgres et redis par empreinte, sans étiquette) :
+docker images --digests --filter reference='ghcr.io/pronto625/tontapp/*' --filter reference='postgres' \
+  --filter reference='redis' --format '{{.Repository}}@{{.Digest}} {{.Tag}}' | grep ' <none>$'
+docker inspect -f '{{.Architecture}}' <dépôt@empreinte>   # arm64 : image d'essai
+docker image rm <dépôt@empreinte>…  # seulement celles en arm64
+```
+
+Ne supprimer que les builders `builder-…` créés par le workflow, jamais `default`, et jamais de
+`docker system prune` ni d'autre `prune` global : le poste fait tourner d'autres conteneurs (base
+et Redis de développement, agri…).
+
+**Entretien** (disque du poste) : peuvent être supprimés sans risque, runner à l'arrêt ou au repos,
+les anciennes versions de .NET et de Node dans `~/actions-runner-tontapp/_work/_tool` (garder la
+plus récente), et les images `python:3.12-bookworm`, `debian:bookworm-slim`, celles des actions
+`appleboy`, `tonistiigi/binfmt` et `moby/buildkit` : le travail suivant les retélécharge. Toujours
+image par image (`docker image rm <image>`), jamais de `prune` global.
+
+**Limites** :
+- **le poste doit rester allumé et connecté** pendant tout le déploiement : un travail en attente
+  ne démarre pas tant que le runner est hors ligne (il échoue au bout de 24 h), et un travail
+  coupé en route échoue (relancer *Re-run failed jobs*) ;
+- **les travaux tournent l'un après l'autre** (un seul runner) : tests, puis les deux images
+  arm64 (le tableau de bord se construit sous émulation qemu), puis le déploiement ; une
+  reconstruction complète est nettement plus longue que sur les runners GitHub. Les images déjà
+  publiées ne sont pas reconstruites ;
+- le builder buildx de chaque travail et son cache local sont supprimés à la fin du travail (le
+  cache de couches reste celui de GitHub, `type=gha`). L'essai arm64 supprime ses conteneurs, leurs
+  volumes, son réseau et les images qu'il a tirées, même en cas d'échec. Il tire PostgreSQL et
+  Redis arm64 **par empreinte**, jamais par étiquette : sur le Docker du poste (overlay2), tirer
+  `postgres:16-alpine` en arm64 remplacerait l'image amd64 du même nom. Les images
+  `python:3.12-bookworm`, `debian:bookworm-slim`, `postgres:16-alpine` et `redis:7-alpine` (amd64)
+  des tests, et celles des actions `appleboy`, restent dans le Docker du poste ;
+- `setup-qemu` inscrit les émulateurs qemu dans le noyau du poste (`binfmt_misc`) jusqu'au
+  prochain redémarrage. Pour les retirer avant :
+  `docker run --rm --privileged tonistiigi/binfmt --uninstall 'qemu-*'` ;
+- la bande passante (envoi des images vers ghcr.io, cache `type=gha`) et le processeur et la
+  mémoire des constructions et des tests sont ceux du poste ;
+- le travail `deploy` manipule sur le poste la clé SSH de production (secret de l'environnement
+  `production`, effacé en fin de travail) : réserver le poste à un compte de confiance ;
+- la connexion ghcr.io du travail `images` est écrite dans `$RUNNER_TEMP` (`DOCKER_CONFIG`),
+  jamais dans `~/.docker` du compte du poste ;
+- le runner exécute le code des workflows du dépôt avec les droits du compte du poste (dont
+  Docker) : ne l'enregistrer que sur `pronto625/tontapp`, et garder ce dépôt privé.
