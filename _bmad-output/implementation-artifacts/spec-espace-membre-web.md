@@ -2,7 +2,8 @@
 title: 'Espace membre sur le web (sans installation)'
 type: 'feature'
 created: '2026-12-11'
-status: 'ready-for-dev'
+status: 'in-progress'
+baseline_commit: '5fbf495d3a6952ff9afae7a0b5e6f96632892c4a'
 route: 'dispatch'
 review_loop_iteration: 0
 context: []
