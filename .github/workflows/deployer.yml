@@ -166,7 +166,9 @@ jobs:
           build-args: |
             NEXT_PUBLIC_API_URL=${{ env.API_INTERNE }}
           cache-from: type=gha,scope=${{ matrix.composant }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.composant }}
+          # mode=min : seules les couches de l'image finale ; mode=max envoyait aussi le SDK et les
+          # étapes de build (près d'1 Go par image), trop lourd pour la connexion montante du poste.
+          cache-to: type=gha,mode=min,scope=${{ matrix.composant }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}

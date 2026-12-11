@@ -2,7 +2,7 @@
 title: 'CI et déploiement sur un runner GitHub Actions auto-hébergé (poste de développement)'
 type: 'chore'
 created: '2026-12-11'
-status: 'in-review'
+status: 'done'
 baseline_commit: '61fa5fce364c5d93f6af42137a3556ed8038d77d'
 context:
   - '{project-root}/DEPLOIEMENT.md'
@@ -60,11 +60,18 @@ deferred: []
 - [x] `.github/workflows/ci.yml` : `runs-on` par variable sur chaque travail, tests Python et lint/test shell dans des conteneurs.
 - [x] `.github/workflows/deployer.yml` : `runs-on` par variable, `cleanup: true` sur buildx, essai arm64 robuste sur un poste partagé.
 - [x] `DEPLOIEMENT.md` : section runner auto-hébergé.
-- [ ] Vérification : actionlint propre ; puis enregistrement du runner, variable posée, run `deployer` complet réussi.
+- [x] Vérification : actionlint propre ; puis enregistrement du runner, variable posée, run `deployer` complet réussi.
 
 **Acceptance :** avec `TONTAPP_RUNNER` = `["self-hosted","tontapp"]`, un push sur `deploy` exécute les tests, construit et publie les deux images arm64 sur ghcr, passe l'essai arm64 et déploie sur le serveur, entièrement sur le poste.
 
 ## Spec Change Log
+
+- Run réel sur le poste (run 48782562771, déployé avec succès le 2026-12-11) :
+  - réseau du poste instable : le checkout par l'archive de l'API se bloquait → conteneur `buildpack-deps:bookworm-scm` (git) pour le travail `deploiement` ;
+  - téléchargement de Node depuis GitHub bloqué → Node 24.13.0 officiel (SHA-256 vérifiée) déposé dans le cache d'outils du runner ;
+  - `dotnet restore` bloqué une fois sur une connexion morte → relance du travail ;
+  - export du cache en `mode=max` (près d'1 Go par image) trop lourd pour la connexion montante → `mode=min`.
+- Contrôle de couverture du domaine (`scripts/check-domain-coverage.py`) : lit le rapport fusionné de ReportGenerator (85,4 %) au lieu d'additionner les rapports bruts (34 %).
 
 ## Review Triage Log
 
