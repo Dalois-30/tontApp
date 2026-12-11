@@ -1,5 +1,5 @@
 # Commandes de dev locales (voir scripts/dev.sh)
-.PHONY: help up down api test test-lots test-front build restart logs psql reset seed donnees-tutoriel otp dashboard mobile mobile-apk
+.PHONY: help up down api test test-scripts test-lots test-front build restart logs psql reset seed donnees-tutoriel otp dashboard mobile mobile-apk
 
 help: ## Liste des commandes
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -13,8 +13,11 @@ down: ## Arrête l'infra de dev
 api: ## Lance l'API sur http://localhost:5243
 	./scripts/dev.sh api
 
-test: ## Lance tous les tests
+test: test-scripts ## Lance tous les tests
 	./scripts/dev.sh test
+
+test-scripts: ## Tests des scripts Python (import de classeur)
+	python3 -m pytest -q -p no:cacheprovider scripts/test_import_classeur.py
 
 test-lots: ## Tests un projet à la fois, selon la mémoire disponible
 	./scripts/test-par-lots.sh

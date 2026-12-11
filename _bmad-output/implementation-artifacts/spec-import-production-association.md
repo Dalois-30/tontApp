@@ -2,7 +2,7 @@
 title: 'Import de production d''une association : comptes provisoires, téléphones fournis, bureau nommé'
 type: 'feature'
 created: '2026-12-11'
-status: 'in-progress'
+status: 'done'
 baseline_commit: 'e8e0c270bb9a7a6ba50c2a4a59203b2398027277'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -48,9 +48,9 @@ context: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `scripts/import_classeur.py` -- options `--telephones`, `--sortie-acces`, `--responsable`, `--tresorier` ; validations avant écriture ; création des comptes ; import ; bureau ; résumé sans données sensibles.
-- [ ] `scripts/test_import_classeur.py` (ou tests existants des scripts) -- classeur et fichier factices, API simulée : chaque ligne de la matrice.
-- [ ] `docs/` ou docstring -- procédure d'import en production.
+- [x] `scripts/import_classeur.py` -- options `--telephones`, `--sortie-acces`, `--responsable`, `--tresorier` ; validations avant écriture ; création des comptes ; import ; bureau ; résumé sans données sensibles.
+- [x] `scripts/test_import_classeur.py` (ou tests existants des scripts) -- classeur et fichier factices, API simulée : chaque ligne de la matrice.
+- [x] `docs/` ou docstring -- procédure d'import en production.
 
 **Acceptance Criteria:**
 - Given l'API locale (`make up api`) avec un Admin amorcé, when le script tourne sur un classeur factice, then un membre créé se connecte avec son mot de passe provisoire et doit le changer ; le responsable voit le projet dans `/gestionnaire`.
@@ -60,6 +60,29 @@ context: []
 ## Spec Change Log
 
 ## Review Triage Log
+
+| # | Constat (source) | Verdict | Preuve | Suite |
+|---|---|---|---|---|
+| 1 | `id_compte` sort après création du projet avec un message faux (blind, edge, verif) | high | appelé seulement dans la phase bureau | patch (résolution avant `POST /projets`) |
+| 2 | Erreurs réseau / corps non-objet / 2xx ≠ 201 non gérés (blind, edge) | medium | `requete` ne capture que `HTTPError` | patch |
+| 3 | Échec en cours de route sans état partiel ni reprise documentée (blind, edge) | medium | comptes créés avant le projet | patch (état partiel + procédure) |
+| 4 | `--dry-run` ne vérifie rien côté API (blind) | medium | seulement les fichiers locaux | patch (contrôles en lecture) |
+| 5 | `--tel` démo par défaut en production (verif, edge) | medium | défaut `+237670000002` | patch (obligatoire) |
+| 6 | `--telephones` dans le dépôt non refusé (blind, edge) | medium | contrôle seulement sur `--sortie-acces` | patch |
+| 7 | Numéros possibles dans les messages d'erreur de l'API (edge) | medium | `sys.exit` recopie l'erreur | patch (masquage) |
+| 8 | Fichier de téléphones fragile (encodage Excel, en-tête après commentaire) (blind, edge) | low | `utf-8-sig` seul, en-tête ligne 1 | patch |
+| 9 | Association absente, nom > 100, dossier de sortie absent (edge) | low | non contrôlés avant écriture | patch |
+| 10 | Responsable existant garde le rôle Membre (blind, edge) | low | rôle posé seulement à la création | patch |
+| 11 | Accords français faux, libellé « 4 numbers » (blind) | low | sortie et tests | patch |
+| 12 | Tests jamais lancés par la CI ni `make` (verif) | medium | aucun `pytest` dans `.github` | patch |
+| 13 | Mode démo non testé au-delà de `lire` (verif) | medium | `demo.sh` dépend du repli `Demo2026!` | patch |
+| 14 | Branche « rôle déjà détenu » non testée (verif) | medium | aucun test avec le membre de l'Admin | patch (pas de report) |
+| 15 | Politique de mot de passe exigerait un symbole (blind) | false | validateur API : 8 caractères, majuscule, minuscule, chiffre, sans symbole | rejeté |
+| 16 | Drapeau « à changer » non envoyé (blind) | false | `CreerCompteCommandHandler` pose `doitChangerMotDePasse: true` | rejeté |
+| 17 | Doublon de nom invisible si créé par un autre (edge) | low | `GET /projets` = projets de l'Admin ; en prod l'Admin crée l'unique projet | rejeté |
+| 18 | `appel` à deux types de retour (blind) | low | style, pas de défaut observé | rejeté |
+| 19 | Contrats simulés par `FakeApi` (verif) | low | contrats vérifiés à la main ; exécution réelle locale faite | rejeté (essai réel à l'import de prod) |
+| 20 | Compte 409 d'un tiers relié sans contrôle du nom (edge) | low | numéros fournis par le porteur | rejeté |
 
 ## Verification
 

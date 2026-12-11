@@ -59,6 +59,16 @@ jobs:
       - name: Check Domain Coverage Threshold
         run: python3 scripts/check-domain-coverage.py 70
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test Python scripts (import de classeur)
+        run: |
+          python3 -m pip install --quiet openpyxl pytest
+          python3 -m pytest -q -p no:cacheprovider scripts/test_import_classeur.py
+
       - name: Upload Coverage Report
         if: always()
         uses: actions/upload-artifact@v4
