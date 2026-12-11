@@ -1,4 +1,5 @@
-FROM node:24-alpine AS base
+# Même version que .nvmrc (CI) : un npm plus récent refuse ce package-lock.json.
+FROM node:24.13.0-alpine AS base
 
 # Install dependencies only when needed
 FROM base AS deps
@@ -15,6 +16,9 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 ENV NEXT_TELEMETRY_DISABLED=1
+# Fixed at build time (lib/api.ts, server side only): the API as seen from the dashboard container.
+ARG NEXT_PUBLIC_API_URL=http://api:8080
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 RUN npm run build
 
 # Production image, copy all the files and run next

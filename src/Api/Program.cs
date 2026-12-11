@@ -107,6 +107,12 @@ public class Program
             // ── Health checks ──────────────────────────────────────────
             builder.Services.AddHealthChecks();
 
+            // ── Reverse proxy (host Traefik in production) ─────────────
+            // Read now: a malformed Proxy:ReseauxDeConfiance stops the startup with a clear error.
+            var reseauxProxy = Api.Security.ProxyInverse.LireReseaux(builder.Configuration);
+            builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(
+                options => Api.Security.ProxyInverse.Configurer(options, reseauxProxy));
+
             var app = builder.Build();
 
             // ── Apply pending EF Core migrations ───────────────────────
@@ -118,6 +124,9 @@ public class Program
             }
 
             // ── HTTP pipeline ──────────────────────────────────────────
+            // First: the real client IP and scheme (rate limiter, audit, logs) behind the proxy.
+            app.UseForwardedHeaders();
+
             if (app.Environment.IsDevelopment())
             {
                 app.MapOpenApi();
@@ -125,7 +134,11 @@ public class Program
 
             app.UseSerilogRequestLogging();
 
-            app.UseHttpsRedirection();
+            // TLS ends at the host's reverse proxy: no internal HTTPS redirection outside development.
+            if (app.Environment.IsDevelopment())
+            {
+                app.UseHttpsRedirection();
+            }
 
             // Prometheus metrics middleware (before auth so all requests are measured)
             app.UseMiddleware<PrometheusMiddleware>();

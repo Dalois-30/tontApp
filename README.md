@@ -388,15 +388,12 @@ Déclenché sur push/PR vers `main` :
 5. Build image Docker (validation)
 6. Upload artifact couverture
 
-### Pipeline Deploy (`deploy.yml`)
+### Déploiement en production (`deployer.yml`)
 
-Déclenché sur push vers `main` :
-
-1. Build & tests
-2. Build & push image Docker Hub
-3. SCP `deploy.sh` + `docker-compose.yml` vers VM
-4. Exécution SSH : pull image → `docker compose up` → health check
-5. **Rollback automatique** si health check échoue
+https://cotisations.taps.cm, voir [`DEPLOIEMENT.md`](DEPLOIEMENT.md). `./publier.sh` pousse `main` sur la
+branche `deploy` du dépôt privé `pronto625/tontapp` ; GitHub Actions teste, construit les images arm64
+(ghcr.io), les dépose sur le serveur et lance `prod.sh deployer` (sauvegarde, santé, retour automatique).
+Le serveur n'a ni source ni construction.
 
 ## Monitoring
 
@@ -424,10 +421,9 @@ Déclenché sur push vers `main` :
 
 ### Backup
 
-Backup PostgreSQL automatisé (`ops/backup/backup-postgresql.sh`) :
-- Quotidien à 02:00 UTC → Azure Blob Storage
-- Test de restauration hebdomadaire (dimanche 04:00 UTC)
-- Rétention 30 jours
+Production : `pg_dump` compressé chaque nuit par le timer systemd `tontapp-backup.timer`
+(`./prod.sh backup`), 14 jours gardés dans `/var/backups/tontapp`, et avant chaque déploiement
+(voir [`DEPLOIEMENT.md`](DEPLOIEMENT.md)).
 
 ## Documentation
 

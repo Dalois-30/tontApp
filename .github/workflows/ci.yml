@@ -2,10 +2,17 @@ name: CI
 
 on:
   push:
-    branches: [ '**' ]
+    # deploy : les tests passent par deployer.yml (workflow_call), pas deux fois.
+    branches: [ '**', '!deploy' ]
     tags-ignore: [ '**' ]
   pull_request:
     branches: [ main, master ]
+  # Appelé par deployer.yml avant toute image : tests .NET et front seulement (deploiement: true).
+  workflow_call:
+    inputs:
+      deploiement:
+        type: boolean
+        default: false
 
 # One run per branch: a push and its pull request (same head branch) do not both run; a newer push cancels the older run.
 concurrency:
@@ -76,6 +83,20 @@ jobs:
           name: coverage-report
           path: ./coverage/report/
 
+  # Scripts de déploiement : shellcheck et tests de prod.sh (faux docker, scripts/test-prod-sh.sh).
+  deploiement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Shellcheck
+        run: shellcheck deploiement/prod.sh publier.sh scripts/test-prod-sh.sh
+
+      - name: Tests de prod.sh
+        run: bash scripts/test-prod-sh.sh
+
   # Web (dashboard) et mobile : typage, lint et tests unitaires, avec la version de Node de .nvmrc.
   front:
     runs-on: ubuntu-latest
@@ -137,6 +158,7 @@ jobs:
 
   # APK Android debug : projet natif régénéré (prebuild --clean), bundle embarqué, APK en artefact.
   android-apk:
+    if: ${{ !inputs.deploiement }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: [ front ]
@@ -196,6 +218,7 @@ jobs:
           if-no-files-found: error
 
   docker-build:
+    if: ${{ !inputs.deploiement }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [ build-and-test, front ]
@@ -215,11 +238,5 @@ jobs:
           push: false
           tags: tontapp:ci
 
-  # Exemple de job de déploiement (à adapter à ton infra : Azure Web App, container registry, etc.)
-  # deploy:
-  #   runs-on: ubuntu-latest
-  #   needs: docker-build
-  #   steps:
-  #     - name: Deploy placeholder
-  #       run: echo "Branch prête à être déployée (ajuster ce job selon votre cible)."
+  # Déploiement : .github/workflows/deployer.yml (branche deploy, DEPLOIEMENT.md).
 

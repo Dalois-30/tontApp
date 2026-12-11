@@ -1,0 +1,293 @@
+# Déploiement en production (https://cotisations.taps.cm) : construit les images manquantes
+# (linux/arm64), les publie sur ghcr.io, puis lance `prod.sh deployer` sur le serveur.
+# Voir DEPLOIEMENT.md.
+#
+# Déclenché par un push sur la branche deploy du dépôt pronto625/tontapp (./publier.sh) ou à la main
+# (workflow_dispatch ; « reconstruire » ignore les images déjà publiées, par exemple pour un
+# correctif d'image de base). Le serveur ne reçoit que le fichier compose, prod.sh, les unités de
+# sauvegarde et la liste des images, déposés dans ~/tontapp/.arrivee/ : ni source, ni git, ni
+# construction. prod.sh ne les installe qu'après contrôle.
+#
+# Étiquette d'une image = empreinte du contenu qui la produit (arbre git + époque) : un contenu
+# déjà publié n'est pas reconstruit. deploiement/epoque : l'incrémenter force tout reconstruire.
+#
+# Les actions tierces sont épinglées par commit (étiquette en commentaire).
+#
+# Seule la branche deploy construit et déploie : lancé à la main depuis une autre branche, le workflow
+# ne fait que les tests. Un seul déploiement à la fois (concurrency) : si plusieurs pushes arrivent
+# pendant un déploiement, seul le plus récent attend ; ceux d'entre les deux sont annulés sans tourner.
+#
+# Machine : variable de dépôt TONTAPP_RUNNER (JSON, ex. ["self-hosted","tontapp"]) ; absente :
+# ubuntu-latest.
+#
+# Secrets (environnement « production ») :
+#   DEPLOY_SSH_HOST, DEPLOY_SSH_USER, DEPLOY_SSH_PRIVATE_KEY, DEPLOY_SSH_PORT  connexion au serveur
+#   DEPLOY_SSH_FINGERPRINT  empreinte SHA256 de la clé d'hôte du serveur (DEPLOIEMENT.md §1.3)
+# Aucun jeton personnel : le serveur télécharge les images avec le GITHUB_TOKEN du travail
+# (packages: read, valable le temps du travail), transmis par SSH à prod.sh, qui se déconnecte ensuite.
+name: deployer
+
+on:
+  push:
+    branches: [deploy]
+  workflow_dispatch:
+    inputs:
+      reconstruire:
+        description: "Reconstruire toutes les images, même déjà publiées"
+        type: boolean
+        default: false
+
+concurrency:
+  group: deployer-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRE: ghcr.io/pronto625/tontapp
+  # Le tableau de bord joint l'API par ce nom (alias propre au projet, docker-compose.prod.yml).
+  API_INTERNE: http://tontapp-api:8080
+
+jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+    with:
+      deploiement: true
+
+  images:
+    name: image ${{ matrix.composant }}
+    needs: tests
+    if: github.ref == 'refs/heads/deploy'
+    runs-on: ${{ fromJSON(vars.TONTAPP_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - composant: api
+            variable: TONTAPP_API_IMAGE
+            contexte: .
+            dockerfile: src/Api/Dockerfile
+          - composant: dashboard
+            variable: TONTAPP_DASHBOARD_IMAGE
+            contexte: dashboard
+            dockerfile: dashboard/Dockerfile
+    steps:
+      - name: Configuration Docker propre au travail
+        # Connexion ghcr.io dans $RUNNER_TEMP (vidé à chaque travail), jamais dans ~/.docker.
+        run: echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - name: Étiquette (contenu du composant + époque)
+        id: etiquette
+        env:
+          COMPOSANT: ${{ matrix.composant }}
+        run: |
+          epoque=$(tr -d '[:space:]' < deploiement/epoque)
+          case "$COMPOSANT" in
+            # L'image de l'API copie la racine (filtrée par .dockerignore) et compile src/ : src/ (Dockerfile
+            # compris) et tous les fichiers de construction de la racine, présents ou non.
+            api)
+              contenu="src=$(git rev-parse HEAD:src)"
+              for f in .dockerignore global.json NuGet.config nuget.config NuGet.Config \
+                       Directory.Build.props Directory.Build.targets Directory.Packages.props \
+                       $(git ls-tree --name-only HEAD | grep -E '\.(slnx?|props|targets)$' || true); do
+                contenu+=" $f=$(git rev-parse -q --verify "HEAD:$f" || echo absent)"
+              done ;;
+            # dashboard/ (Dockerfile compris) ; l'URL interne de l'API est figée dans l'image à la construction.
+            dashboard) contenu="dashboard=$(git rev-parse HEAD:dashboard) $API_INTERNE" ;;
+            *) echo "::error::composant inconnu : $COMPOSANT"; exit 1 ;;
+          esac
+          tag=$(printf 'epoque=%s %s' "$epoque" "$contenu" | sha256sum | cut -c1-40)
+          {
+            echo "tag=$tag"
+            echo "ref=$REGISTRE/$COMPOSANT:$tag"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          cleanup: true
+
+      - name: Image déjà publiée ?
+        id: existante
+        env:
+          REF: ${{ steps.etiquette.outputs.ref }}
+          RECONSTRUIRE: ${{ inputs.reconstruire && 'oui' || '' }}
+        run: |
+          if [ -n "$RECONSTRUIRE" ]; then
+            echo "Reconstruction demandée : $REF sera reconstruite."
+            echo "digest=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if sortie=$(docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}' 2>&1); then
+            digest=$(jq -er .digest <<<"$sortie")
+            echo "$REF existe déjà ($digest) : pas de construction."
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          elif grep -qiE 'denied|unauthorized|name unknown|manifest unknown|not found' <<<"$sortie"; then
+            # Paquet encore inexistant (premier déploiement : ghcr répond denied/unauthorized) ou étiquette absente.
+            echo "$REF absente : construction ($sortie)."
+            echo "digest=" >> "$GITHUB_OUTPUT"
+          else
+            # Registre injoignable, droits… : ne pas reconstruire à l'aveugle.
+            echo "::error::interrogation du registre impossible pour $REF : $sortie"
+            exit 1
+          fi
+
+      # Le tableau de bord (Node) se construit sous émulation arm64 ; l'API se compile en croisé
+      # (étape SDK sur l'architecture du runner, voir src/Api/Dockerfile).
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        if: steps.existante.outputs.digest == ''
+
+      - name: Construction et publication
+        id: construction
+        if: steps.existante.outputs.digest == ''
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.contexte }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.etiquette.outputs.ref }}
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ env.API_INTERNE }}
+          cache-from: type=gha,scope=${{ matrix.composant }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.composant }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.etiquette.outputs.tag }}
+            org.opencontainers.image.title=tontapp-${{ matrix.composant }}
+
+      # Première exécution des images arm64 avant la production : sous QEMU, avec PostgreSQL et Redis
+      # arm64 sur un réseau Docker du travail. API : /health 200 ; tableau de bord : /login 200.
+      - name: Essai de l'image arm64
+        if: steps.existante.outputs.digest == ''
+        env:
+          COMPOSANT: ${{ matrix.composant }}
+          IMAGE: ${{ steps.etiquette.outputs.ref }}@${{ steps.construction.outputs.digest }}
+        run: |
+          set -euo pipefail
+          nettoyer() { docker rm -f essai-pg essai-redis essai-api essai-web >/dev/null 2>&1 || true
+                       docker network rm essai >/dev/null 2>&1 || true; }
+          trap nettoyer EXIT
+          attendre() {  # $1 = URL, $2 = conteneur ; 200 attendu en 10 minutes au plus
+            for _ in $(seq 1 120); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' "$1" || true)
+              [ "$code" = 200 ] && { echo "$1 : 200"; return 0; }
+              sleep 5
+            done
+            echo "::error::$1 ne répond pas 200 (dernier code : $code)"; docker logs "$2" 2>&1 | tail -100; return 1
+          }
+          docker network create essai >/dev/null
+          case "$COMPOSANT" in
+            api)
+              docker run -d --name essai-pg --network essai --platform linux/arm64 \
+                -e POSTGRES_DB=tontinesapp -e POSTGRES_USER=tontapp -e POSTGRES_PASSWORD=essai0123 postgres:16-alpine
+              docker run -d --name essai-redis --network essai --platform linux/arm64 \
+                redis:7-alpine redis-server --requirepass essairedis
+              for _ in $(seq 1 60); do docker exec essai-pg pg_isready -U tontapp -d tontinesapp >/dev/null 2>&1 && break; sleep 3; done
+              docker run -d --name essai-api --network essai --platform linux/arm64 -p 127.0.0.1:18080:8080 \
+                -e ASPNETCORE_ENVIRONMENT=Production -e DOTNET_EnableWriteXorExecute=0 \
+                -e "ConnectionStrings__DefaultConnection=Host=essai-pg;Database=tontinesapp;Username=tontapp;Password=essai0123" \
+                -e "ConnectionStrings__HangfireConnection=Host=essai-pg;Database=tontinesapp;Username=tontapp;Password=essai0123" \
+                -e "ConnectionStrings__Redis=essai-redis:6379,password=essairedis,abortConnect=false" \
+                -e Jwt__Secret=essai0123456789essai0123456789essai -e Proxy__ReseauxDeConfiance__0=127.0.0.1/32 \
+                "$IMAGE"
+              attendre http://127.0.0.1:18080/health essai-api ;;
+            dashboard)
+              docker run -d --name essai-web --platform linux/arm64 -p 127.0.0.1:13000:3000 \
+                -e JWT_SECRET=essai0123456789essai0123456789essai -e API_URL=http://127.0.0.1:1 "$IMAGE"
+              attendre http://127.0.0.1:13000/login essai-web ;;
+          esac
+
+      - name: Référence épinglée
+        env:
+          VARIABLE: ${{ matrix.variable }}
+          COMPOSANT: ${{ matrix.composant }}
+          REF: ${{ steps.etiquette.outputs.ref }}
+          DIGEST: ${{ steps.existante.outputs.digest || steps.construction.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::empreinte introuvable pour $REF"; exit 1; }
+          mkdir -p images
+          echo "$VARIABLE=$REF@$DIGEST" | tee "images/$COMPOSANT.env"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.composant }}
+          path: images/${{ matrix.composant }}.env
+          retention-days: 7
+
+  deploy:
+    needs: [tests, images]
+    if: github.ref == 'refs/heads/deploy'
+    runs-on: ${{ fromJSON(vars.TONTAPP_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 45   # au-delà du command_timeout (30 min) de prod.sh deployer
+    environment:
+      name: production
+      url: https://cotisations.taps.cm
+    permissions:
+      contents: read
+      packages: read      # GITHUB_TOKEN transmis au serveur pour télécharger les images
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-*
+          path: images
+          merge-multiple: true
+
+      - name: Fichiers à déposer
+        run: |
+          mkdir -p envoi
+          cat images/*.env | sort > envoi/images-deploiement.env
+          cat envoi/images-deploiement.env
+          for v in TONTAPP_API_IMAGE TONTAPP_DASHBOARD_IMAGE; do
+            grep -q "^$v=.*@sha256:" envoi/images-deploiement.env || { echo "::error::$v manquante"; exit 1; }
+          done
+          # Seuls les fichiers d'exécution : jamais de source.
+          cp deploiement/docker-compose.prod.yml envoi/docker-compose.yml
+          cp deploiement/prod.sh deploiement/tontapp-backup.service deploiement/tontapp-backup.timer envoi/
+
+      - name: Dépôt sur le serveur (~/tontapp/.arrivee, installé par prod.sh après contrôle)
+        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
+        with:
+          host: ${{ secrets.DEPLOY_SSH_HOST }}
+          username: ${{ secrets.DEPLOY_SSH_USER }}
+          key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          port: ${{ secrets.DEPLOY_SSH_PORT }}
+          fingerprint: ${{ secrets.DEPLOY_SSH_FINGERPRINT }}
+          source: envoi/*
+          strip_components: 1
+          target: tontapp/.arrivee   # relatif au dossier personnel de l'utilisateur SSH
+          overwrite: true
+
+      - name: prod.sh deployer
+        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262 # v1.0.3
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          host: ${{ secrets.DEPLOY_SSH_HOST }}
+          username: ${{ secrets.DEPLOY_SSH_USER }}
+          key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          port: ${{ secrets.DEPLOY_SSH_PORT }}
+          fingerprint: ${{ secrets.DEPLOY_SSH_FINGERPRINT }}
+          envs: GHCR_USER,GHCR_TOKEN
+          command_timeout: 30m
+          script: |
+            set -eu
+            cd ~/tontapp
+            # prod.sh déposé : il contrôle tout avec les nouveaux fichiers, puis les installe dans ~/tontapp.
+            bash .arrivee/prod.sh deployer .arrivee/images-deploiement.env

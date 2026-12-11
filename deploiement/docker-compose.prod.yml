@@ -1,0 +1,155 @@
+# Production de tontApp sur le serveur partagé (https://cotisations.taps.cm). Voir DEPLOIEMENT.md.
+#
+# Installé sur le serveur sous ~/tontapp/docker-compose.yml par prod.sh (déposé par GitHub Actions) :
+# aucune source, aucune construction, images épinglées par empreinte (…@sha256:…) écrites dans .env.
+#
+#   Internet ─https─▶ Traefik de l'hôte (réseau traefik-public, entrée websecure, certificat Let's Encrypt)
+#              Host(cotisations.taps.cm) && PathPrefix(/api/v1) ─▶ api:8080  (web, application mobile)
+#              Host(cotisations.taps.cm)                        ─▶ dashboard:3000
+#
+# Aucun port publié sur l'hôte. /hangfire, /metrics et /health de l'API ne sont pas routés
+# (ils tombent sur le tableau de bord, qui répond 404). Hangfire tourne dans l'API.
+name: tontapp
+
+x-journaux: &journaux
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    <<: *journaux
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tontinesapp}
+      POSTGRES_USER: ${POSTGRES_USER:-tontapp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD requis dans .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - tontapp
+
+  redis:
+    image: redis:7-alpine
+    <<: *journaux
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD requis dans .env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - tontapp
+
+  api:
+    image: ${TONTAPP_API_IMAGE:?TONTAPP_API_IMAGE requise (écrite par prod.sh deployer)}
+    <<: *journaux
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-tontinesapp};Username=${POSTGRES_USER:-tontapp};Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__HangfireConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-tontinesapp};Username=${POSTGRES_USER:-tontapp};Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
+      Jwt__Secret: ${JWT_SECRET_KEY:?JWT_SECRET_KEY requis dans .env}
+      Jwt__Issuer: ${JWT_ISSUER:-TontinesApp}
+      Jwt__Audience: ${JWT_AUDIENCE:-TontinesApp}
+      Amorcage__AdminTelephone: ${AMORCAGE_ADMIN_TELEPHONE:-}
+      Amorcage__AdminNom: ${AMORCAGE_ADMIN_NOM:-}
+      Amorcage__AdminMotDePasse: ${AMORCAGE_ADMIN_MOT_DE_PASSE:-}
+      Sms__AfricasTalking__ApiKey: ${AFRICASTALKING_API_KEY:-}
+      Sms__AfricasTalking__Username: ${AFRICASTALKING_USERNAME:-}
+      Sms__AfricasTalking__ShortCode: ${AFRICASTALKING_SHORTCODE:-}
+      AfricasTalking__ApiKey: ${AFRICASTALKING_API_KEY:-}
+      AfricasTalking__Username: ${AFRICASTALKING_USERNAME:-}
+      Serilog__SeqUrl: http://127.0.0.1:1   # pas de Seq en production : journaux sur la sortie standard
+      # Seul expéditeur dont X-Forwarded-For est cru (IP réelle des clients) : le Traefik de l'hôte,
+      # adresse relue par prod.sh à chaque déploiement et à chaque « up ».
+      Proxy__ReseauxDeConfiance__0: ${TONTAPP_PROXY_DE_CONFIANCE:?TONTAPP_PROXY_DE_CONFIANCE requise (écrite par prod.sh)}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 60s
+    networks:
+      tontapp:
+        aliases:
+          # Nom propre au projet : « api » seul pourrait désigner le service d'une autre
+          # application sur le réseau partagé traefik-public.
+          - tontapp-api
+      traefik-public: {}
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-traefik-public}
+      traefik.http.routers.tontapp-api.rule: Host(`${TONTAPP_DOMAINE:-cotisations.taps.cm}`) && PathPrefix(`/api/v1`)
+      traefik.http.routers.tontapp-api.priority: "200"
+      traefik.http.routers.tontapp-api.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.tontapp-api.tls: "true"
+      traefik.http.routers.tontapp-api.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-mytlschallenge}
+      traefik.http.routers.tontapp-api.service: tontapp-api
+      traefik.http.services.tontapp-api.loadbalancer.server.port: "8080"
+
+  dashboard:
+    image: ${TONTAPP_DASHBOARD_IMAGE:?TONTAPP_DASHBOARD_IMAGE requise (écrite par prod.sh deployer)}
+    <<: *journaux
+    environment:
+      NODE_ENV: production
+      API_URL: http://tontapp-api:8080
+      JWT_SECRET: ${JWT_SECRET_KEY}
+      JWT_ISSUER: ${JWT_ISSUER:-TontinesApp}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-TontinesApp}
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+    networks:
+      - tontapp
+      - traefik-public
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-traefik-public}
+      traefik.http.routers.tontapp-web.rule: Host(`${TONTAPP_DOMAINE:-cotisations.taps.cm}`)
+      traefik.http.routers.tontapp-web.priority: "100"
+      traefik.http.routers.tontapp-web.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.tontapp-web.tls: "true"
+      traefik.http.routers.tontapp-web.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-mytlschallenge}
+      traefik.http.routers.tontapp-web.service: tontapp-web
+      traefik.http.services.tontapp-web.loadbalancer.server.port: "3000"
+
+volumes:
+  postgres-data:
+  redis-data:
+
+networks:
+  tontapp: {}
+  traefik-public:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik-public}
