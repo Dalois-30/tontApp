@@ -48,6 +48,10 @@ export function ProfilScreen(): React.JSX.Element {
     );
   }, [logout]);
 
+  const handleChangerMotDePasse = useCallback(() => {
+    navigation.navigate('ChangerMotDePasse');
+  }, [navigation]);
+
   const handleWhatsAppSupport = useCallback(() => {
     Linking.openURL('https://wa.me/221771234567?text=Bonjour%2C%20j%27ai%20besoin%20d%27aide%20avec%20TontApp');
   }, []);
@@ -176,6 +180,12 @@ export function ProfilScreen(): React.JSX.Element {
       <PrimaryButton
         title="📜 Historique de mes versements"
         onPress={handleNavigateHistorique}
+        style={styles.historiqueButton}
+      />
+
+      <PrimaryButton
+        title="🔑 Changer mon mot de passe"
+        onPress={handleChangerMotDePasse}
         style={styles.historiqueButton}
       />
 

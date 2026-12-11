@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
+import {
+  autoriseAvantChangement, CHEMIN_CHANGEMENT, CODE_MDP_A_CHANGER, doitChangerMotDePasse,
+} from "./lib/motDePasse";
 
 const PUBLIC_PATHS = ["/login", "/api/auth", "/_next", "/favicon.ico"];
 
@@ -35,6 +38,18 @@ export async function middleware(request: NextRequest) {
       issuer: process.env.JWT_ISSUER ?? "TontinesApp",
       audience: process.env.JWT_AUDIENCE ?? "TontinesApp",
     });
+
+    // Provisional password (account created by the administration): nothing but the change page until
+    // the user has chosen their own.
+    if (doitChangerMotDePasse(payload as Record<string, unknown>) && !autoriseAvantChangement(pathname)) {
+      if (pathname.startsWith("/api/")) {
+        return NextResponse.json(
+          { error: "Vous devez d'abord choisir votre mot de passe.", code: CODE_MDP_A_CHANGER },
+          { status: 403 },
+        );
+      }
+      return NextResponse.redirect(new URL(CHEMIN_CHANGEMENT, request.url));
+    }
 
     const role = (payload as Record<string, unknown>)[
       "http://schemas.microsoft.com/ws/2008/06/identity/claims/role"

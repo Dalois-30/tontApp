@@ -4,6 +4,7 @@ using Domain.IdentityManagement;
 using Domain.IdentityManagement.Repositories;
 using Domain.IdentityManagement.ValueObjects;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 internal sealed class UtilisateurRepository : IUtilisateurRepository
 {
@@ -37,6 +38,21 @@ internal sealed class UtilisateurRepository : IUtilisateurRepository
     public async Task AddAsync(Utilisateur utilisateur, CancellationToken cancellationToken = default)
     {
         await _dbContext.Utilisateurs.AddAsync(utilisateur, cancellationToken);
+    }
+
+    public async Task<bool> AjouterSiTelephoneLibreAsync(Utilisateur utilisateur, CancellationToken cancellationToken = default)
+    {
+        await _dbContext.Utilisateurs.AddAsync(utilisateur, cancellationToken);
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            _dbContext.Entry(utilisateur).State = EntityState.Detached;
+            return false;
+        }
     }
 
     public Task UpdateAsync(Utilisateur utilisateur, CancellationToken cancellationToken = default)

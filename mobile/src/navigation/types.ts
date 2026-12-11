@@ -10,6 +10,11 @@ export type AuthStackParamList = {
   VerifierOtp: { telephone: string; nom: string };
 };
 
+/** Shown alone while the account has its provisional password. */
+export type MotDePasseStackParamList = {
+  ChangerMotDePasseForce: undefined;
+};
+
 export type AppStackParamList = {
   Home: undefined;
   TontineDetail: { tontineId: string };
@@ -19,6 +24,7 @@ export type AppStackParamList = {
   Gestionnaire: { tontineId: string; tourId: string };
   CreateTontine: undefined;
   Profil: undefined;
+  ChangerMotDePasse: undefined;
   RejoindreParCode: undefined;
   Invitation: { tontineId: string; tontineNom: string; montant: number };
   HistoriqueVersements: { tontineId?: string } | undefined;

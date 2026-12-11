@@ -15,6 +15,7 @@
 import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
 import { SECURE_STORE_KEYS } from '../config/constants';
+import { doitChangerMotDePasse } from '../utils/motDePasse';
 
 const USER_STORE_KEY = 'tontines_user';
 
@@ -37,6 +38,11 @@ export interface AuthState {
   isHydrated: boolean;
   /** Derived: true when we have a user and access token */
   isAuthenticated: boolean;
+  /**
+   * Provisional password (account created by the administration): only the change screen is shown.
+   * Read from the access token, and set when the API refuses a call with MOT_DE_PASSE_A_CHANGER.
+   */
+  doitChangerMotDePasse: boolean;
 }
 
 export interface AuthActions {
@@ -52,6 +58,8 @@ export interface AuthActions {
   hydrate: () => Promise<void>;
   /** Set the FCM/Expo push token */
   setFcmToken: (token: string) => void;
+  /** The API said the provisional password must be changed first */
+  exigerChangementMotDePasse: () => void;
 }
 
 export const useAuthStore = create<AuthState & AuthActions>()((set) => ({
@@ -62,6 +70,7 @@ export const useAuthStore = create<AuthState & AuthActions>()((set) => ({
   fcmToken: null,
   isHydrated: false,
   isAuthenticated: false,
+  doitChangerMotDePasse: false,
 
   // ─── Actions ───────────────────────────────────────────────────────────────
 
@@ -71,6 +80,7 @@ export const useAuthStore = create<AuthState & AuthActions>()((set) => ({
       accessToken,
       refreshToken,
       isAuthenticated: state.user !== null,
+      doitChangerMotDePasse: doitChangerMotDePasse(accessToken),
     }));
     void Promise.all([
       SecureStore.setItemAsync(SECURE_STORE_KEYS.ACCESS_TOKEN, accessToken),
@@ -93,6 +103,7 @@ export const useAuthStore = create<AuthState & AuthActions>()((set) => ({
       accessToken,
       refreshToken,
       isAuthenticated: true,
+      doitChangerMotDePasse: doitChangerMotDePasse(accessToken),
     });
     void Promise.all([
       SecureStore.setItemAsync(SECURE_STORE_KEYS.ACCESS_TOKEN, accessToken),
@@ -107,6 +118,7 @@ export const useAuthStore = create<AuthState & AuthActions>()((set) => ({
       accessToken: null,
       refreshToken: null,
       isAuthenticated: false,
+      doitChangerMotDePasse: false,
     });
     void Promise.all([
       SecureStore.deleteItemAsync(SECURE_STORE_KEYS.ACCESS_TOKEN),
@@ -130,6 +142,7 @@ export const useAuthStore = create<AuthState & AuthActions>()((set) => ({
         refreshToken: refreshToken ?? null,
         user,
         isAuthenticated: !!(user && accessToken),
+        doitChangerMotDePasse: doitChangerMotDePasse(accessToken),
         isHydrated: true,
       });
     } catch {
@@ -140,5 +153,9 @@ export const useAuthStore = create<AuthState & AuthActions>()((set) => ({
 
   setFcmToken: (token: string) => {
     set({ fcmToken: token });
+  },
+
+  exigerChangementMotDePasse: () => {
+    set({ doitChangerMotDePasse: true });
   },
 }));

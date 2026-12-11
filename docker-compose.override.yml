@@ -12,8 +12,10 @@ services:
       - ASPNETCORE_ENVIRONMENT=Development
       - ASPNETCORE_URLS=http://+:8080
       - ConnectionStrings__DefaultConnection=Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
-      - ADMIN_PHONE=${ADMIN_PHONE:-+22370000000}
-      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-Admin123!}
+      # First administrator: set AMORCAGE_ADMIN_* in .env (no default account).
+      - Amorcage__AdminTelephone=${AMORCAGE_ADMIN_TELEPHONE:-}
+      - Amorcage__AdminNom=${AMORCAGE_ADMIN_NOM:-}
+      - Amorcage__AdminMotDePasse=${AMORCAGE_ADMIN_MOT_DE_PASSE:-}
     ports:
       - "8080:8080"
 

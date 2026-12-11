@@ -17,6 +17,9 @@ services:
       - Jwt__Secret=${JWT_SECRET_KEY}
       - Jwt__Issuer=${JWT_ISSUER:-TontinesApp}
       - Jwt__Audience=${JWT_AUDIENCE:-TontinesApp}
+      - Amorcage__AdminTelephone=${AMORCAGE_ADMIN_TELEPHONE:-}
+      - Amorcage__AdminNom=${AMORCAGE_ADMIN_NOM:-}
+      - Amorcage__AdminMotDePasse=${AMORCAGE_ADMIN_MOT_DE_PASSE:-}
       - AfricasTalking__ApiKey=${AFRICASTALKING_API_KEY}
       - AfricasTalking__Username=${AFRICASTALKING_USERNAME}
       - MobileMoney__ApiKey=${MOBILEMONEY_API_KEY}

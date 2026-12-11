@@ -546,6 +546,12 @@ namespace Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<bool>("DoitChangerMotDePasse")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("doit_changer_mot_de_passe");
+
                     b.Property<bool>("EstActif")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")

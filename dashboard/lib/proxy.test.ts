@@ -8,6 +8,7 @@ import * as adminTontines from "@/app/api/admin/tontines/route";
 import * as audit from "@/app/api/audit/route";
 import * as bureauTontines from "@/app/api/bureau/tontines/route";
 import * as paiements from "@/app/api/paiements/route";
+import * as profilMotDePasse from "@/app/api/profil/mot-de-passe/route";
 import * as projets from "@/app/api/projets/[[...path]]/route";
 import * as relancer from "@/app/api/relancer/route";
 import * as tontine from "@/app/api/tontine/route";
@@ -78,6 +79,11 @@ const ROUTES: { fichier: string; appeler: (jeton: string | null) => Promise<Resp
   { fichier: "audit", appeler: (j) => audit.GET(requete("", j)), chemin: "/api/v1/dashboard/gestionnaire/audit?page=1&pageSize=20" },
   { fichier: "bureau/tontines", appeler: (j) => bureauTontines.GET(requete("", j)), chemin: "/api/v1/dashboard/gestionnaire/tontines" },
   { fichier: "paiements", appeler: (j) => paiements.GET(requete("", j)), chemin: "/api/v1/dashboard/gestionnaire/versements?page=1&pageSize=20" },
+  {
+    fichier: "profil/mot-de-passe",
+    appeler: (j) => profilMotDePasse.PUT(requete("", j, { method: "PUT", body: { ancien: "Provisoire1", nouveau: "Nouveau2026" } })),
+    chemin: "/api/v1/auth/mot-de-passe",
+  },
   { fichier: "projets/[[...path]]", appeler: (j) => projets.GET(requete("", j), params({ path: [ID] })), chemin: `/api/v1/projets/${ID}` },
   {
     fichier: "relancer",

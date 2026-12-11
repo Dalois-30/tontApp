@@ -29,7 +29,7 @@ internal sealed class JwtService : IJwtService
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
         var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
-        var claims = new[]
+        var claims = new List<Claim>
         {
             new Claim(JwtRegisteredClaimNames.Sub, utilisateur.Id.Value.ToString()),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
@@ -37,6 +37,9 @@ internal sealed class JwtService : IJwtService
             new Claim("nom", utilisateur.Nom),
             new Claim(ClaimTypes.Role, utilisateur.Role.ToString()),
         };
+        // Provisional password: the API refuses everything but the change (and logout/refresh).
+        if (utilisateur.DoitChangerMotDePasse)
+            claims.Add(new Claim(IJwtService.ClaimMotDePasseAChanger, "true"));
 
         var token = new JwtSecurityToken(
             issuer: issuer,

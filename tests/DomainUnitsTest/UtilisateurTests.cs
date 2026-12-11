@@ -118,4 +118,49 @@ public class UtilisateurTests
     {
         Assert.Throws<ArgumentException>(() => MotDePasseHash.FromHash(""));
     }
+
+    [Fact]
+    public void Create_ParDefaut_NeDoitPasChangerMotDePasse()
+    {
+        Assert.False(CreateDefaultUtilisateur().DoitChangerMotDePasse);
+    }
+
+    [Fact]
+    public void Create_CompteProvisoire_DoitChangerMotDePasse()
+    {
+        var u = Utilisateur.Create("+237670000001", "Awa", "$2a$11$provisoire", RoleUtilisateur.Membre, doitChangerMotDePasse: true);
+        Assert.True(u.DoitChangerMotDePasse);
+    }
+
+    [Fact]
+    public void ChangerMotDePasse_RemplaceLeHash_EtLeveLeDrapeau()
+    {
+        var u = Utilisateur.Create("+237670000001", "Awa", "$2a$11$provisoire", RoleUtilisateur.Membre, doitChangerMotDePasse: true);
+
+        u.ChangerMotDePasse("$2a$11$nouveau");
+
+        Assert.Equal("$2a$11$nouveau", u.MotDePasseHash.Value);
+        Assert.False(u.DoitChangerMotDePasse);
+    }
+
+    [Fact]
+    public void ChangerMotDePasse_HashVide_Refuse()
+    {
+        var u = CreateDefaultUtilisateur();
+        Assert.Throws<ArgumentException>(() => u.ChangerMotDePasse(" "));
+    }
+
+    [Fact]
+    public void PromouvoirAdministrateurAmorce_AdminActifSansChangementForce_MotDePasseInchange()
+    {
+        var u = Utilisateur.Create("+237670000001", "Awa", "$2a$11$hash", RoleUtilisateur.Membre, doitChangerMotDePasse: true);
+        u.Desactiver();
+
+        u.PromouvoirAdministrateurAmorce();
+
+        Assert.Equal(RoleUtilisateur.Admin, u.Role);
+        Assert.True(u.EstActif);
+        Assert.False(u.DoitChangerMotDePasse);
+        Assert.Equal("$2a$11$hash", u.MotDePasseHash.Value);
+    }
 }

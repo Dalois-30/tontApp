@@ -12,6 +12,7 @@ import { PaiementScreen } from '../screens/app/PaiementScreen';
 import { GestionnaireScreen } from '../screens/app/GestionnaireScreen';
 import { CreateTontineScreen } from '../screens/app/CreateTontineScreen';
 import { ProfilScreen } from '../screens/app/ProfilScreen';
+import { ChangerMotDePasseScreen } from '../screens/app/ChangerMotDePasseScreen';
 import { RejoindreParCodeScreen } from '../screens/app/RejoindreParCodeScreen';
 import { InvitationScreen } from '../screens/app/InvitationScreen';
 import { HistoriqueVersementsScreen } from '../screens/app/HistoriqueVersementsScreen';
@@ -98,6 +99,11 @@ export function AppStack(): React.JSX.Element {
         name="Profil"
         component={ProfilScreen}
         options={{ title: 'Mon Profil' }}
+      />
+      <Stack.Screen
+        name="ChangerMotDePasse"
+        component={ChangerMotDePasseScreen}
+        options={{ title: 'Changer mon mot de passe' }}
       />
       <Stack.Screen
         name="RejoindreParCode"

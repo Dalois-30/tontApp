@@ -19,6 +19,7 @@ import {
 } from '../config/constants';
 import { useAuthStore } from '../store/authStore';
 import type { AuthResult, RefreshRequest } from '../types/api';
+import { estRefusMotDePasseAChanger } from '../utils/motDePasse';
 
 /** Extended config to track retry state */
 interface RetryableRequestConfig extends InternalAxiosRequestConfig {
@@ -63,6 +64,12 @@ apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
     const originalRequest = error.config as RetryableRequestConfig | undefined;
+
+    // Provisional password: the API refuses everything else, show the change screen.
+    if (estRefusMotDePasseAChanger(error.response?.status, error.response?.data)) {
+      useAuthStore.getState().exigerChangementMotDePasse();
+      return Promise.reject(error);
+    }
 
     // Only attempt refresh for 401 responses that haven't already been retried
     if (

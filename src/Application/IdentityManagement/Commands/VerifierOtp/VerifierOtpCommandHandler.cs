@@ -54,6 +54,7 @@ public sealed class VerifierOtpCommandHandler
             utilisateur.Id.Value,
             accessToken,
             refreshToken,
-            DateTime.UtcNow.AddMinutes(15));
+            DateTime.UtcNow.AddMinutes(15),
+            utilisateur.DoitChangerMotDePasse);
     }
 }

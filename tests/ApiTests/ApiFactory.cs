@@ -48,9 +48,22 @@ public sealed class ApiFactory : WebApplicationFactory<Api.Program>, IAsyncLifet
         await db.Database.MigrateAsync();
     }
 
+    /// <summary>Databases made by <see cref="BaseViergeAsync"/>, dropped on dispose.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentBag<string> _basesVierges = [];
+
     public new async Task DisposeAsync()
     {
         await base.DisposeAsync();
+        if (!_basesVierges.IsEmpty)
+        {
+            await using var connexion = new Npgsql.NpgsqlConnection(_postgres.GetConnectionString());
+            await connexion.OpenAsync();
+            foreach (var nom in _basesVierges)
+            {
+                await using var cmd = new Npgsql.NpgsqlCommand($"DROP DATABASE IF EXISTS \"{nom}\" WITH (FORCE)", connexion);
+                await cmd.ExecuteNonQueryAsync();
+            }
+        }
         await _postgres.DisposeAsync();
         await _redis.DisposeAsync();
     }
@@ -77,6 +90,21 @@ public sealed class ApiFactory : WebApplicationFactory<Api.Program>, IAsyncLifet
         // leaving the tests that hold a lock enough time to observe the waiting requests in pg_locks.
         ("VerrouTontine:DelaiAttenteMs", ApiFactory.DelaiVerrouMs.ToString()),
     ];
+
+    /// <summary>
+    /// Options of a new, migrated database on the same server, empty of any account: for the tests that need
+    /// a platform without administrator (the shared database has some).
+    /// </summary>
+    public async Task<DbContextOptions<TontineDbContext>> BaseViergeAsync()
+    {
+        var nom = "vierge_" + Guid.NewGuid().ToString("N")[..12];
+        _basesVierges.Add(nom);
+        var connexion = new Npgsql.NpgsqlConnectionStringBuilder(_postgres.GetConnectionString()) { Database = nom }.ConnectionString;
+        var options = new DbContextOptionsBuilder<TontineDbContext>().UseNpgsql(connexion).Options;
+        await using var db = new TontineDbContext(options, Mock.Of<IMediator>());
+        await db.Database.MigrateAsync();
+        return options;
+    }
 
     /// <summary>Creates an account and returns a client authenticated as that account.</summary>
     public async Task<Acteur> CompteAsync(string nom, RoleUtilisateur role = RoleUtilisateur.Membre)

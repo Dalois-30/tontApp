@@ -29,6 +29,10 @@ export async function proxyToApi(
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       cache: "no-store",
     });
+    // 204 and the like carry no body (a Response with one cannot be built).
+    if (apiRes.status === 204 || apiRes.status === 205 || apiRes.status === 304) {
+      return new NextResponse(null, { status: apiRes.status });
+    }
     const text = await apiRes.text();
     const data = text ? JSON.parse(text) : {};
     return NextResponse.json(data, { status: apiRes.status });

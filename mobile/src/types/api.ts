@@ -13,6 +13,14 @@ export interface AuthResult {
   accessToken: string;
   refreshToken: string;
   expiresAt: string;
+  /** Provisional password: the change screen must be shown before anything else */
+  doitChangerMotDePasse?: boolean;
+}
+
+/** PUT /api/v1/auth/mot-de-passe body */
+export interface ChangerMotDePasseRequest {
+  ancien: string;
+  nouveau: string;
 }
 
 /** POST /api/v1/auth/register body */

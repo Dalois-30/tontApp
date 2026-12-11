@@ -83,6 +83,7 @@ public sealed class ConnecterUtilisateurCommandHandler
             utilisateur.Id.Value,
             accessToken,
             refreshToken,
-            DateTime.UtcNow.AddHours(24));
+            DateTime.UtcNow.AddHours(24),
+            utilisateur.DoitChangerMotDePasse);
     }
 }

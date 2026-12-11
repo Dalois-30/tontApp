@@ -17,6 +17,13 @@ import { authService } from '../services/authService';
 import { useAuthStore, type UserInfo } from '../store/authStore';
 import { useTontineStore } from '../store/tontineStore';
 import type { ApiError, AuthResult } from '../types/api';
+import { claimsDuJeton } from '../utils/motDePasse';
+
+/**
+ * Outcome of a password change: 'change' (new session open), 'reconnexion' (changed, but the session is
+ * closed: log in again with the new password), 'echec' (not changed, `error` set).
+ */
+export type ResultatChangementMotDePasse = 'change' | 'reconnexion' | 'echec';
 
 interface UseAuthReturn {
   /** Log in with phone and password */
@@ -31,6 +38,11 @@ interface UseAuthReturn {
   verifierOtp: (telephone: string, nom: string, code: string) => Promise<boolean>;
   /** Log out (server revoke + local clear) */
   logout: () => Promise<void>;
+  /**
+   * Replace the password (current + new), then log in again with the new one (the API revokes the
+   * sessions). Clears the provisional-password flag.
+   */
+  changerMotDePasse: (ancien: string, nouveau: string) => Promise<ResultatChangementMotDePasse>;
   /** Manually refresh the token pair */
   refreshToken: () => Promise<boolean>;
   /** Whether an auth operation is in progress */
@@ -41,18 +53,10 @@ interface UseAuthReturn {
   clearError: () => void;
 }
 
-/** Reads the "nom" claim of the JWT (UTF-8, base64url) — empty string if absent. */
+/** Reads the "nom" claim of the JWT — empty string if absent. */
 function nomFromToken(token: string): string {
-  try {
-    const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    const bin = atob(b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), '='));
-    const utf8 = decodeURIComponent(
-      Array.from(bin, (c) => '%' + c.charCodeAt(0).toString(16).padStart(2, '0')).join(''),
-    );
-    return (JSON.parse(utf8) as { nom?: string }).nom ?? '';
-  } catch {
-    return '';
-  }
+  const nom = claimsDuJeton(token).nom;
+  return typeof nom === 'string' ? nom : '';
 }
 
 export function useAuth(): UseAuthReturn {
@@ -184,6 +188,38 @@ export function useAuth(): UseAuthReturn {
     }
   }, [clearAuth, clearTontines]);
 
+  const changerMotDePasse = useCallback(
+    async (ancien: string, nouveau: string): Promise<ResultatChangementMotDePasse> => {
+      setIsLoading(true);
+      setError(null);
+      const user = useAuthStore.getState().user;
+      try {
+        await authService.changerMotDePasse({ ancien, nouveau });
+      } catch (err: unknown) {
+        setError(extractErrorMessage(err));
+        setIsLoading(false);
+        return 'echec';
+      }
+      try {
+        if (!user) throw new Error('Session introuvable.');
+        const result = await authService.login({ telephone: user.telephone, motDePasse: nouveau });
+        setAuth(
+          { ...user, nom: nomFromToken(result.accessToken) || user.nom },
+          result.accessToken,
+          result.refreshToken,
+        );
+        return 'change';
+      } catch {
+        // Password changed but no new session: back to the login screen.
+        clearAuth();
+        return 'reconnexion';
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [setAuth, clearAuth, extractErrorMessage],
+  );
+
   const refreshToken = useCallback(async (): Promise<boolean> => {
     if (!storedRefreshToken) {
       setError('Aucun jeton de rafraîchissement disponible.');
@@ -211,6 +247,7 @@ export function useAuth(): UseAuthReturn {
     register,
     verifierOtp,
     logout,
+    changerMotDePasse,
     refreshToken,
     isLoading,
     error,

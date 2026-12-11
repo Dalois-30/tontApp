@@ -13,6 +13,10 @@ case "${1:-}" in
     export ConnectionStrings__HangfireConnection="$ConnectionStrings__DefaultConnection"
     export ConnectionStrings__Redis="localhost:6380,abortConnect=false"
     export Jwt__Secret="dev-only-secret-key-at-least-32-characters-long"
+    # Local first administrator (dev only), the demo's admin: scripts/demo.sh creates the other accounts.
+    export Amorcage__AdminTelephone="${AMORCAGE_ADMIN_TELEPHONE:-+237670000001}"
+    export Amorcage__AdminNom="${AMORCAGE_ADMIN_NOM:-Admin TontApp}"
+    export Amorcage__AdminMotDePasse="${AMORCAGE_ADMIN_MOT_DE_PASSE:-${DEMO_PASSWORD:-Demo2026!}}"
     dotnet run --project src/Api --no-launch-profile ;;
   test) dotnet test tontApp.slnx ;;
   *) echo "usage: $0 up|down|api|test"; exit 1 ;;

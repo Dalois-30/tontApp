@@ -3,6 +3,7 @@
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Logo } from "@/components/Sidebar";
+import { CHEMIN_CHANGEMENT, espaceParRole } from "@/lib/motDePasse";
 
 function LoginForm() {
   const router = useRouter();
@@ -28,7 +29,8 @@ function LoginForm() {
         setError(res.status === 401 || res.status === 400 ? "Numéro ou mot de passe incorrect." : data.error ?? "Connexion impossible.");
         return;
       }
-      router.push(callbackUrl ?? (data.role === "Admin" ? "/admin" : "/gestionnaire"));
+      // Provisional password (account created by the administration): choose one's own first.
+      router.push(data.doitChangerMotDePasse ? CHEMIN_CHANGEMENT : callbackUrl ?? espaceParRole(data.role));
       router.refresh();
     } catch {
       setError("Le serveur ne répond pas. Vérifiez que l'API est démarrée.");

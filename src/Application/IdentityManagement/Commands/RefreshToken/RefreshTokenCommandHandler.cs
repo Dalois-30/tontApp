@@ -60,6 +60,7 @@ public sealed class RefreshTokenCommandHandler
             utilisateur.Id.Value,
             accessToken,
             newRefreshToken,
-            DateTime.UtcNow.AddHours(24));
+            DateTime.UtcNow.AddHours(24),
+            utilisateur.DoitChangerMotDePasse);
     }
 }

@@ -171,4 +171,25 @@ public class ConnecterUtilisateurCommandHandlerTests
 
         Assert.Contains("désactivé", ex.Message);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handle_IndiqueSiLeMotDePasseProvisoireDoitEtreChange(bool provisoire)
+    {
+        var utilisateur = Utilisateur.Create("+22670000000", "Test User", "$2a$11$validhash",
+            Domain.IdentityManagement.ValueObjects.RoleUtilisateur.Membre, doitChangerMotDePasse: provisoire);
+        _utilisateurRepositoryMock
+            .Setup(r => r.GetByTelephoneAsync("+22670000000", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(utilisateur);
+        _passwordHasherMock.Setup(h => h.Verify("SecurePass1", "$2a$11$validhash")).Returns(true);
+        _jwtServiceMock.Setup(j => j.GenerateAccessToken(utilisateur)).Returns("access-token");
+        _refreshTokenServiceMock
+            .Setup(r => r.GenerateAndStoreAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("refresh-token");
+
+        var result = await CreateHandler().Handle(new ConnecterUtilisateurCommand("+22670000000", "SecurePass1"), CancellationToken.None);
+
+        Assert.Equal(provisoire, result.DoitChangerMotDePasse);
+    }
 }

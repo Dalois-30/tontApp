@@ -147,6 +147,10 @@ public static class DependencyInjection
         services.AddSingleton<IAccessTokenBlacklistService, AccessTokenBlacklistService>();
         services.AddSingleton<IOtpService, OtpService>();
 
+        // First administrator from the configuration (Amorcage:*), once, at startup.
+        services.AddScoped<AmorcageAdmin>();
+        services.AddHostedService<AmorcageAdminHostedService>();
+
         // Hangfire background jobs
         services.AddHangfire(config => config
             .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)

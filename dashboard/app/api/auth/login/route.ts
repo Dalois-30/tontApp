@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { decodeJwt } from "jose";
+import { infosJeton, poserSession } from "@/lib/sessionCookies";
 
 const API_BASE_URL = process.env.API_URL ?? "http://localhost:8080";
 
@@ -20,28 +20,13 @@ export async function POST(request: NextRequest) {
 
     const data = await apiRes.json();
 
-    // Set HTTP-only secure cookie with the JWT
-    // Role (display only) so the page can open the right space.
-    const claims = decodeJwt(data.accessToken) as Record<string, unknown>;
-    const role = claims["http://schemas.microsoft.com/ws/2008/06/identity/claims/role"] ?? null;
-    const response = NextResponse.json({ success: true, role });
-    response.cookies.set("accessToken", data.accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24, // 24 hours
-    });
-
-    response.cookies.set("refreshToken", data.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/api/auth",
-      maxAge: 60 * 60 * 24 * 7, // 7 days
-    });
-
-    return response;
+    // Role (display only) so the page can open the right space; a provisional password opens the change page.
+    const { role, doitChangerMotDePasse } = infosJeton(data.accessToken);
+    return poserSession(
+      NextResponse.json({ success: true, role, doitChangerMotDePasse: doitChangerMotDePasse || data.doitChangerMotDePasse === true }),
+      data.accessToken,
+      data.refreshToken,
+    );
   } catch {
     return NextResponse.json(
       { error: "Erreur de connexion au serveur" },

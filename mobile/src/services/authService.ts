@@ -6,6 +6,7 @@
 import apiClient from './apiClient';
 import type {
   AuthResult,
+  ChangerMotDePasseRequest,
   LoginRequest,
   RegisterRequest,
   RegisterResult,
@@ -48,6 +49,15 @@ export const authService = {
    */
   async logout(): Promise<void> {
     await apiClient.post('/auth/logout');
+  },
+
+  /**
+   * PUT /auth/mot-de-passe
+   * Replace the signed-in user's password (current + new). The API revokes the sessions:
+   * log in again with the new password.
+   */
+  async changerMotDePasse(data: ChangerMotDePasseRequest): Promise<void> {
+    await apiClient.put('/auth/mot-de-passe', data);
   },
 
   /**

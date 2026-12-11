@@ -189,10 +189,11 @@ export default function Sidebar({ role, nom }: { role: string; nom: string }) {
       <span className="h-9 w-9 shrink-0 rounded-full bg-surface-2 text-ink-2 grid place-items-center text-[13px] font-semibold">
         {(nom || "?").split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase()}
       </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-medium text-ink truncate">{nom || "Utilisateur"}</p>
-        <p className="text-[12px] text-muted">{role === "Admin" ? "Administrateur" : "Espace du bureau"}</p>
-      </div>
+      <Link href="/profil" onClick={() => setOuvert(false)} className="min-w-0 flex-1 group" data-testid="lien-profil"
+        aria-current={pathname === "/profil" ? "page" : undefined}>
+        <p className="text-[13px] font-medium text-ink truncate group-hover:text-brand">{nom || "Utilisateur"}</p>
+        <p className="text-[12px] text-muted group-hover:text-brand">Mon profil</p>
+      </Link>
       <button onClick={deconnexion} className="btn-ghost btn-sm px-2" aria-label="Se déconnecter" title="Se déconnecter">
         <Icon name="logout" className="h-[18px] w-[18px]" />
       </button>
