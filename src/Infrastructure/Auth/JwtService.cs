@@ -36,6 +36,9 @@ internal sealed class JwtService : IJwtService
             new Claim("telephone", utilisateur.Telephone.Value),
             new Claim("nom", utilisateur.Nom),
             new Claim(ClaimTypes.Role, utilisateur.Role.ToString()),
+            new Claim(IJwtService.ClaimVersionMotDePasse,
+                utilisateur.VersionMotDePasse.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ClaimValueTypes.Integer32),
         };
         // Provisional password: the API refuses everything but the change (and logout/refresh).
         if (utilisateur.DoitChangerMotDePasse)

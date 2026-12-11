@@ -145,6 +145,7 @@ public static class DependencyInjection
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<ILoginAttemptService, LoginAttemptService>();
         services.AddSingleton<IAccessTokenBlacklistService, AccessTokenBlacklistService>();
+        services.AddScoped<IEtatSessionService, EtatSessionService>();
         services.AddSingleton<IOtpService, OtpService>();
 
         // First administrator from the configuration (Amorcage:*), once, at startup.

@@ -133,6 +133,7 @@ public class Program
 
             app.UseAuthentication();
             app.UseMiddleware<Api.Middleware.AccessTokenBlacklistMiddleware>();
+            app.UseMiddleware<Api.Middleware.VersionMotDePasseMiddleware>();
             app.UseMiddleware<Api.Middleware.MotDePasseAChangerMiddleware>();
             app.UseAuthorization();
 

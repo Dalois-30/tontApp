@@ -74,6 +74,11 @@ internal sealed class UtilisateurConfiguration : IEntityTypeConfiguration<Utilis
             .IsRequired()
             .HasDefaultValue(false);
 
+        builder.Property(u => u.VersionMotDePasse)
+            .HasColumnName("version_mot_de_passe")
+            .IsRequired()
+            .HasDefaultValue(0);
+
         builder.Ignore(u => u.DomainEvents);
     }
 }

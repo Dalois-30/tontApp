@@ -2,7 +2,7 @@
 title: 'Gestion des comptes par l''admin : liste, création, réinitialisation, fin des anciennes sessions'
 type: 'feature'
 created: '2026-12-11'
-status: 'in-progress'
+status: 'done'
 baseline_commit: 'd4ff8d2b0dbd4000fcb6ea1f9123208b0943fb33'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -49,10 +49,10 @@ context: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Domaine + migration + jeton + middleware de version (+ cache).
-- [ ] Commandes/requête + endpoints admin + garde du dernier Admin.
-- [ ] Page web `/admin/comptes` (liste, recherche, créer, réinitialiser avec affichage unique du mot de passe, rôle, activer/désactiver).
-- [ ] Tests API de chaque ligne de la matrice ; tests unitaires domaine ; tests front de la page.
+- [x] Domaine + migration + jeton + middleware de version (+ cache).
+- [x] Commandes/requête + endpoints admin + garde du dernier Admin.
+- [x] Page web `/admin/comptes` (liste, recherche, créer, réinitialiser avec affichage unique du mot de passe, rôle, activer/désactiver).
+- [x] Tests API de chaque ligne de la matrice ; tests unitaires domaine ; tests front de la page.
 
 **Acceptance Criteria:**
 - Given un membre connecté sur deux appareils, when l'admin réinitialise son mot de passe, then les deux sessions tombent et la reconnexion avec le provisoire impose le changement.
@@ -62,6 +62,32 @@ context: []
 ## Spec Change Log
 
 ## Review Triage Log
+
+| # | Constat (source) | Verdict | Preuve | Suite |
+|---|---|---|---|---|
+| 1 | Rôle retiré : l'ancien jeton garde les droits Admin (blind, edge) | medium | `ChangerRoleCommandHandler` ne touche ni version ni sessions | patch |
+| 2 | Cache de session re-rempli avec un état périmé (blind, edge) | medium | lecture BD avant save puis `StringSet` après `InvaliderAsync` | patch (écrire l'état frais après save) |
+| 3 | Annulation client après save → échec affiché (edge) | low | jeton d'annulation de la requête après la sauvegarde | patch (`CancellationToken.None`) |
+| 4 | `sub` illisible → contrôle sauté (edge) | low | `TryParse` raté = `next()` | patch |
+| 5 | Débordement de page (edge) | low | `(page-1)*taille` en int | patch (borne) |
+| 6 | Recherche téléphone sur 1 chiffre / nom avec chiffre (blind) | low | branche `||` sur les chiffres | patch (≥ 4 chiffres) |
+| 7 | Doc du générateur « ≥ 10 » contre règle 8 (blind) | low | commentaire vs validateur | patch |
+| 8 | Deux générateurs, mot de passe envoyé du navigateur (blind, verif) | medium | `genererMotDePasse` côté web | patch (API génère et renvoie) |
+| 9 | Trois routes web hors `proxyToApi` : session non vidée (verif) | medium | `admin/tontines`, `admin/alertes`, `relancer` | patch + test table ROUTES |
+| 10 | Page : pas de redirection, ligne « vous » absente, réponses désordonnées, message persistant, mot de passe en aria-live (blind, edge) | medium | lecture de `page.tsx` | patch |
+| 11 | `/admin` avale le 401 (verif) | low | `apiFetch(...).catch(() => null)` | patch |
+| 12 | Invalidation à la promotion par l'amorçage non testée (verif) | medium | test sans service de session | patch |
+| 13 | Exemption « Admin inactif » non épinglée (verif) | low | aucun test inactif | patch |
+| 14 | Helpers de test modifiant la base sans invalider le cache (blind) | low | `ExecuteUpdateAsync` direct | patch |
+| 15 | Tâche « tests front de la page » cochée sans test de page (blind, edge, verif) | medium | seuls des helpers testés | patch (logique extraite + testée, #8) |
+| 16 | Ordre de tri doc/code (verif) | low | Nom puis Id vs doc | patch |
+| 17 | Course « deux Admins se retirent mutuellement » (blind, edge) | low | contrôle puis save sans verrou | rejeté : un seul Admin en production, scénario improbable, protection = transaction sérialisable (complexité) |
+| 18 | Refresh accepté si la révocation échoue (edge) | maybe-false | refresh tokens dans Redis : si Redis tombe, le refresh échoue aussi | rejeté (faible) |
+| 19 | Refus « dernier Admin » en 400 par texte (blind) | low | style existant du contrôleur | rejeté (cohérent avec le code existant) |
+| 20 | Actions admin seulement dans les logs, pas dans l'audit persistant (blind) | low | la spec demande la journalisation | rejeté (spec satisfaite) |
+| 21 | Filtres par état/rôle, compteurs (blind) | low | fonctionnalité nouvelle | rejeté (hors intention) |
+| 22 | Spec de mise en prod modifiée dans le diff (blind) | false | changement de suivi BMAD de l'orchestrateur, pas du code | rejeté |
+| 23 | Déconnexion avec jeton périmé → 401 (verif) | low | le mobile finit déconnecté quand même | rejeté |
 
 ## Verification
 

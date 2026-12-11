@@ -593,6 +593,12 @@ namespace Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("telephone");
 
+                    b.Property<int>("VersionMotDePasse")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("version_mot_de_passe");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Telephone")

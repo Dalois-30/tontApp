@@ -2,9 +2,11 @@ import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pagingQuery } from "./proxy";
+import { pagingQuery, proxyToApi } from "./proxy";
 import * as adminAlertes from "@/app/api/admin/alertes/route";
 import * as adminTontines from "@/app/api/admin/tontines/route";
+import * as adminUtilisateurs from "@/app/api/admin/utilisateurs/route";
+import * as adminUtilisateurAction from "@/app/api/admin/utilisateurs/[id]/[action]/route";
 import * as audit from "@/app/api/audit/route";
 import * as bureauTontines from "@/app/api/bureau/tontines/route";
 import * as paiements from "@/app/api/paiements/route";
@@ -76,6 +78,16 @@ const appel = () => {
 const ROUTES: { fichier: string; appeler: (jeton: string | null) => Promise<Response>; chemin: string }[] = [
   { fichier: "admin/alertes", appeler: (j) => adminAlertes.GET(requete("", j)), chemin: "/api/v1/dashboard/admin/alertes?page=1&pageSize=20" },
   { fichier: "admin/tontines", appeler: (j) => adminTontines.GET(requete("", j)), chemin: "/api/v1/dashboard/admin/tontines?page=1&pageSize=20" },
+  {
+    fichier: "admin/utilisateurs",
+    appeler: (j) => adminUtilisateurs.GET(requete("", j)),
+    chemin: "/api/v1/admin/utilisateurs?page=1&pageSize=20",
+  },
+  {
+    fichier: "admin/utilisateurs/[id]/[action]",
+    appeler: (j) => adminUtilisateurAction.PUT(requete("", j, { method: "PUT", body: { actif: false } }), params({ id: ID, action: "actif" })),
+    chemin: `/api/v1/admin/utilisateurs/${ID}/actif`,
+  },
   { fichier: "audit", appeler: (j) => audit.GET(requete("", j)), chemin: "/api/v1/dashboard/gestionnaire/audit?page=1&pageSize=20" },
   { fichier: "bureau/tontines", appeler: (j) => bureauTontines.GET(requete("", j)), chemin: "/api/v1/dashboard/gestionnaire/tontines" },
   { fichier: "paiements", appeler: (j) => paiements.GET(requete("", j)), chemin: "/api/v1/dashboard/gestionnaire/versements?page=1&pageSize=20" },
@@ -145,6 +157,13 @@ describe("routes proxy", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(res.status).toBe(403);
     });
+
+    it("session terminée par l’API (401 SESSION_EXPIREE) : 401 et cookies effacés", async () => {
+      fetchMock.mockImplementationOnce(async () => Response.json({ error: "expirée", code: "SESSION_EXPIREE" }, { status: 401 }));
+      const res = await appeler("jeton");
+      expect(res.status).toBe(401);
+      expect(res.headers.get("set-cookie")).toMatch(/accessToken=;/);
+    });
   });
 
   it("audit : tontine choisie transmise", async () => {
@@ -177,5 +196,85 @@ describe("routes proxy", () => {
     const res = await paiements.GET(requete(""));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(502);
+  });
+});
+
+describe("comptes (admin)", () => {
+  const corps = () => JSON.parse(String(fetchMock.mock.calls[0][1]?.body ?? "null"));
+
+  it("liste : recherche encodée et bornée, page et taille validées", async () => {
+    await adminUtilisateurs.GET(requete(`?recherche=${encodeURIComponent(" Awa & Co ")}&page=2&pageSize=500&evil=1`));
+    expect(appel().chemin).toBe("/api/v1/admin/utilisateurs?page=2&pageSize=100&recherche=Awa%20%26%20Co");
+  });
+
+  it("création : seuls les champs attendus passent", async () => {
+    await adminUtilisateurs.POST(requete("", "jeton", {
+      method: "POST", body: { telephone: "+237670000001", nom: "Awa", motDePasse: "Provisoire1", role: "Membre", estActif: false },
+    }));
+    expect(appel()).toEqual({ chemin: "/api/v1/admin/utilisateurs", auth: "Bearer jeton" });
+    expect(corps()).toEqual({ telephone: "+237670000001", nom: "Awa", role: "Membre", motDePasse: "Provisoire1" });
+  });
+
+  it("création sans mot de passe : aucun envoyé (l’API le génère)", async () => {
+    await adminUtilisateurs.POST(requete("", "jeton", { method: "POST", body: { telephone: "+237670000001", nom: "Awa", role: "Membre" } }));
+    expect(corps()).toEqual({ telephone: "+237670000001", nom: "Awa", role: "Membre" });
+  });
+
+  it("relancer : succès toujours { success: true }", async () => {
+    fetchMock.mockImplementationOnce(async () => new Response(null, { status: 204 }));
+    const res = await relancer.POST(requete("", "jeton", { method: "POST", body: { tontineId: ID, membreId: ID2 } }));
+    expect(await res.json()).toEqual({ success: true });
+  });
+
+  it("création : corps invalide, 400 sans appel", async () => {
+    const res = await adminUtilisateurs.POST(requete("", "jeton", { method: "POST", body: { telephone: 1 } }));
+    expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("réinitialisation : mot de passe saisi transmis, sinon corps vide (généré par l’API)", async () => {
+    await adminUtilisateurAction.POST(requete("", "jeton", { method: "POST", body: { motDePasse: "Remise2026x", role: "Admin" } }),
+      params({ id: ID, action: "reinitialiser-mot-de-passe" }));
+    expect(appel().chemin).toBe(`/api/v1/admin/utilisateurs/${ID}/reinitialiser-mot-de-passe`);
+    expect(corps()).toEqual({ motDePasse: "Remise2026x" });
+    fetchMock.mockClear();
+    await adminUtilisateurAction.POST(requete("", "jeton", { method: "POST" }), params({ id: ID, action: "reinitialiser-mot-de-passe" }));
+    expect(corps()).toEqual({});
+  });
+
+  it("rôle : seul nouveauRole passe", async () => {
+    await adminUtilisateurAction.PUT(requete("", "jeton", { method: "PUT", body: { nouveauRole: "Gestionnaire", x: 1 } }),
+      params({ id: ID, action: "role" }));
+    expect(appel().chemin).toBe(`/api/v1/admin/utilisateurs/${ID}/role`);
+    expect(corps()).toEqual({ nouveauRole: "Gestionnaire" });
+  });
+
+  it("id malformé, action inconnue, mauvaise méthode ou corps invalide : 400 sans appel", async () => {
+    const cas: Promise<Response>[] = [
+      adminUtilisateurAction.PUT(requete("", "jeton", { method: "PUT", body: { actif: true } }), params({ id: "abc", action: "actif" })),
+      adminUtilisateurAction.POST(requete("", "jeton", { method: "POST" }), params({ id: ID, action: "supprimer" })),
+      adminUtilisateurAction.POST(requete("", "jeton", { method: "POST", body: { actif: true } }), params({ id: ID, action: "actif" })),
+      adminUtilisateurAction.PUT(requete("", "jeton", { method: "PUT" }), params({ id: ID, action: "reinitialiser-mot-de-passe" })),
+      adminUtilisateurAction.PUT(requete("", "jeton", { method: "PUT", body: { actif: "non" } }), params({ id: ID, action: "actif" })),
+      adminUtilisateurAction.PUT(requete("", "jeton", { method: "PUT", body: {} }), params({ id: ID, action: "role" })),
+      adminUtilisateurAction.POST(requete("", "jeton", { method: "POST", body: { motDePasse: 12 } }), params({ id: ID, action: "reinitialiser-mot-de-passe" })),
+    ];
+    for (const res of await Promise.all(cas)) expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("session terminée par l’API", () => {
+  it("401 SESSION_EXPIREE : cookies de session effacés", async () => {
+    fetchMock.mockImplementationOnce(async () => Response.json({ error: "expirée", code: "SESSION_EXPIREE" }, { status: 401 }));
+    const res = await proxyToApi(requete(""), "/api/v1/x");
+    expect(res.status).toBe(401);
+    expect(res.cookies.get("accessToken")?.value).toBe("");
+  });
+
+  it("autre 401 : cookies conservés", async () => {
+    fetchMock.mockImplementationOnce(async () => Response.json({ error: "non" }, { status: 401 }));
+    const res = await proxyToApi(requete(""), "/api/v1/x");
+    expect(res.cookies.get("accessToken")).toBeUndefined();
   });
 });

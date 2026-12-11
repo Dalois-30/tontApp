@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
 
 /** Non-2xx answer of the API, with its HTTP status (0 when the API could not be reached). */
@@ -59,4 +60,13 @@ export function getTokenFromCookies(
   if (!cookieHeader) return null;
   const match = cookieHeader.match(/accessToken=([^;]+)/);
   return match ? match[1] : null;
+}
+
+/**
+ * For the server pages: when the API answered 401 (session ended: password changed or reset elsewhere, account
+ * deactivated, token expired), sends the user to the login page, back to <c>retour</c> afterwards. Call it
+ * first in the catch of an apiFetch; other errors return so the page shows its own notice.
+ */
+export function reconnexionSi401(e: unknown, retour: string): void {
+  if (e instanceof ApiError && e.status === 401) redirect(`/login?callbackUrl=${encodeURIComponent(retour)}`);
 }

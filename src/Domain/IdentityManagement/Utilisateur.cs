@@ -21,6 +21,12 @@ public class Utilisateur : AggregateRoot<UtilisateurId>
     /// </summary>
     public bool DoitChangerMotDePasse { get; private set; }
 
+    /// <summary>
+    /// Raised at every password change or reset, and at every role change: access tokens carry the version they were issued with, and
+    /// the API refuses those older than the current one (every previous session ends).
+    /// </summary>
+    public int VersionMotDePasse { get; private set; }
+
     private Utilisateur() : base()
     {
         Nom = string.Empty;
@@ -70,11 +76,26 @@ public class Utilisateur : AggregateRoot<UtilisateurId>
         return utilisateur;
     }
 
-    /// <summary>Replaces the password (already hashed) and lifts the "must change password" flag.</summary>
+    /// <summary>
+    /// Replaces the password (already hashed), lifts the "must change password" flag and ends the previous
+    /// sessions (new password version).
+    /// </summary>
     public void ChangerMotDePasse(string nouveauHash)
     {
         MotDePasseHash = MotDePasseHash.FromHash(nouveauHash);
         DoitChangerMotDePasse = false;
+        VersionMotDePasse++;
+    }
+
+    /// <summary>
+    /// An administrator gives a new provisional password (already hashed): the owner must change it at the
+    /// next login, and every previous session ends (new password version).
+    /// </summary>
+    public void ReinitialiserMotDePasse(string hashProvisoire)
+    {
+        MotDePasseHash = MotDePasseHash.FromHash(hashProvisoire);
+        DoitChangerMotDePasse = true;
+        VersionMotDePasse++;
     }
 
     /// <summary>
@@ -92,7 +113,17 @@ public class Utilisateur : AggregateRoot<UtilisateurId>
 
     public void Activer() => EstActif = true;
 
-    public void ChangerRole(RoleUtilisateur nouveauRole) => Role = nouveauRole;
+    /// <summary>
+    /// Changes the role; an actual change also ends every session (new session version), since the access
+    /// tokens carry the role.
+    /// </summary>
+    public void ChangerRole(RoleUtilisateur nouveauRole)
+    {
+        if (nouveauRole == Role)
+            return;
+        Role = nouveauRole;
+        VersionMotDePasse++;
+    }
 
     public void MettreAJourFcmToken(string? token) => FcmToken = token;
 

@@ -4,4 +4,5 @@ using Application.Common;
 
 public sealed record ChangerRoleCommand(
     Guid UtilisateurId,
-    string NouveauRole) : ICommand;
+    string NouveauRole,
+    Guid? AdminId = null) : ICommand;

@@ -277,6 +277,33 @@ public sealed class ComptesCreesParAdminTests(ApiFactory api)
     }
 
     [Fact]
+    public async Task Amorcage_Promotion_EcritLEtatDeSessionFraisDansLeCache()
+    {
+        var options = await api.BaseViergeAsync();
+        var tel = Telephone();
+        var existant = Utilisateur.Create(tel, "Déjà Inscrit", "$hash-existant", RoleUtilisateur.Membre);
+        existant.Desactiver();
+        await using (var db = new TontineDbContext(options, Mock.Of<IMediator>()))
+        {
+            db.Utilisateurs.Add(existant);
+            await db.SaveChangesAsync();
+        }
+        var redis = api.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>().GetDatabase();
+        var cle = EtatSessionService.Cle(existant.Id.Value);
+        await redis.StringSetAsync(cle, "0|0"); // cached while it was deactivated
+
+        await using var dbAmorcage = new TontineDbContext(options, Mock.Of<IMediator>());
+        using var scope = api.Services.CreateScope();
+        var resultat = await new AmorcageAdmin(dbAmorcage, scope.ServiceProvider.GetRequiredService<IPasswordHasher>(),
+                new ConfigurationBuilder().AddInMemoryCollection(Reglages(tel)).Build(), NullLogger<AmorcageAdmin>.Instance,
+                scope.ServiceProvider.GetRequiredService<IEtatSessionService>())
+            .ExecuterAsync();
+
+        resultat.Should().Be(ResultatAmorcage.ComptePromu);
+        ((string?)await redis.StringGetAsync(cle)).Should().Be("0|1");
+    }
+
+    [Fact]
     public async Task Amorcage_TelephoneExistantNonAdmin_PromuAdminActif_SansChangementForce_MotDePasseInchange()
     {
         var options = await api.BaseViergeAsync();

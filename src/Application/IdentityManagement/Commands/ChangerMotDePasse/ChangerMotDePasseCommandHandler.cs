@@ -18,6 +18,7 @@ public sealed class ChangerMotDePasseCommandHandler : ICommandHandler<ChangerMot
     private readonly IPasswordHasher _passwordHasher;
     private readonly IRefreshTokenService _refreshTokenService;
     private readonly ILoginAttemptService _loginAttemptService;
+    private readonly IEtatSessionService _etatSession;
     private readonly ILogger<ChangerMotDePasseCommandHandler> _logger;
 
     public ChangerMotDePasseCommandHandler(
@@ -26,6 +27,7 @@ public sealed class ChangerMotDePasseCommandHandler : ICommandHandler<ChangerMot
         IPasswordHasher passwordHasher,
         IRefreshTokenService refreshTokenService,
         ILoginAttemptService loginAttemptService,
+        IEtatSessionService etatSession,
         ILogger<ChangerMotDePasseCommandHandler> logger)
     {
         _utilisateurRepository = utilisateurRepository;
@@ -33,6 +35,7 @@ public sealed class ChangerMotDePasseCommandHandler : ICommandHandler<ChangerMot
         _passwordHasher = passwordHasher;
         _refreshTokenService = refreshTokenService;
         _loginAttemptService = loginAttemptService;
+        _etatSession = etatSession;
         _logger = logger;
     }
 
@@ -65,16 +68,10 @@ public sealed class ChangerMotDePasseCommandHandler : ICommandHandler<ChangerMot
         await _utilisateurRepository.UpdateAsync(utilisateur, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        // Sessions opened with the old password cannot be extended any more. The password is already
+        // Every session opened with the old password ends (access tokens of the previous version refused,
+        // refresh tokens revoked); the clients log in again with the new one. The password is already
         // changed: a failure here is logged, not reported as a failed change.
-        try
-        {
-            await _refreshTokenService.RevokeAsync(utilisateur.Id.Value, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Refresh tokens of user {UserId} not revoked after password change", utilisateur.Id.Value);
-        }
+        await SessionsTerminees.TerminerAsync(utilisateur, _etatSession, _refreshTokenService, _logger);
 
         _logger.LogInformation("Password changed for user {UserId}", utilisateur.Id.Value);
     }

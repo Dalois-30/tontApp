@@ -16,6 +16,7 @@ public class ChangerMotDePasseCommandHandlerTests
     private readonly Mock<IPasswordHasher> _hasher = new();
     private readonly Mock<IRefreshTokenService> _refresh = new();
     private readonly Mock<ILoginAttemptService> _tentatives = new();
+    private readonly Mock<IEtatSessionService> _etat = new();
     private readonly Utilisateur _u = Utilisateur.Create("+237670000001", "Awa", "$provisoire", RoleUtilisateur.Membre, doitChangerMotDePasse: true);
 
     public ChangerMotDePasseCommandHandlerTests()
@@ -26,7 +27,7 @@ public class ChangerMotDePasseCommandHandlerTests
     }
 
     private ChangerMotDePasseCommandHandler Handler() =>
-        new(_repo.Object, _uow.Object, _hasher.Object, _refresh.Object, _tentatives.Object, Mock.Of<ILogger<ChangerMotDePasseCommandHandler>>());
+        new(_repo.Object, _uow.Object, _hasher.Object, _refresh.Object, _tentatives.Object, _etat.Object, Mock.Of<ILogger<ChangerMotDePasseCommandHandler>>());
 
     [Fact]
     public async Task AncienCorrect_ChangeLeMotDePasse_LeveLeDrapeau_EtRevoqueLesSessions()
@@ -38,6 +39,9 @@ public class ChangerMotDePasseCommandHandlerTests
         _uow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
         _refresh.Verify(r => r.RevokeAsync(_u.Id.Value, It.IsAny<CancellationToken>()), Times.Once);
         _tentatives.Verify(t => t.ResetAttemptsAsync("+237670000001", It.IsAny<CancellationToken>()), Times.Once);
+        // The previous sessions end: new password version, cached state dropped.
+        Assert.Equal(1, _u.VersionMotDePasse);
+        _etat.Verify(e => e.ActualiserAsync(_u.Id.Value, new EtatSession(1, true), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

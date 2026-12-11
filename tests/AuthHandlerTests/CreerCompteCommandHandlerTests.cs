@@ -28,10 +28,11 @@ public class CreerCompteCommandHandlerTests
             .Callback<Utilisateur, CancellationToken>((u, _) => ajoute = u)
             .ReturnsAsync(true);
 
-        var id = await Handler().Handle(new CreerCompteCommand("+237670000001", " Awa ", "Provisoire1", role), default);
+        var cree = await Handler().Handle(new CreerCompteCommand("+237670000001", " Awa ", "Provisoire1", role), default);
 
         Assert.NotNull(ajoute);
-        Assert.Equal(id, ajoute!.Id.Value);
+        Assert.Equal(cree.Id, ajoute!.Id.Value);
+        Assert.Null(cree.MotDePasseGenere); // typed by the admin: never sent back
         Assert.Equal(attendu, ajoute.Role);
         Assert.Equal("Awa", ajoute.Nom);
         Assert.Equal("$hash", ajoute.MotDePasseHash.Value);
@@ -88,5 +89,25 @@ public class CreerCompteCommandHandlerTests
     public void Commande_NAfficheJamaisLeMotDePasse()
     {
         Assert.DoesNotContain("Provisoire1", new CreerCompteCommand("+237670000001", "Awa", "Provisoire1", null).ToString());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task SansMotDePasse_LApiEnGenereUn_EtLeRenvoie(string? mdp)
+    {
+        _hasher.Setup(h => h.Hash(It.IsAny<string>())).Returns<string>(m => "$h:" + m);
+        Utilisateur? ajoute = null;
+        _repo.Setup(r => r.AjouterSiTelephoneLibreAsync(It.IsAny<Utilisateur>(), It.IsAny<CancellationToken>()))
+            .Callback<Utilisateur, CancellationToken>((u, _) => ajoute = u)
+            .ReturnsAsync(true);
+
+        var cree = await Handler().Handle(new CreerCompteCommand("+237670000001", "Awa", mdp, null), default);
+
+        Assert.NotNull(cree.MotDePasseGenere);
+        Assert.Equal("$h:" + cree.MotDePasseGenere, ajoute!.MotDePasseHash.Value);
+        Assert.True(new CreerCompteCommandValidator()
+            .Validate(new CreerCompteCommand("+237670000001", "Awa", cree.MotDePasseGenere, null)).IsValid);
+        Assert.True(new CreerCompteCommandValidator().Validate(new CreerCompteCommand("+237670000001", "Awa", mdp, null)).IsValid);
     }
 }

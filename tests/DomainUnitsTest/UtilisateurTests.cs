@@ -163,4 +163,59 @@ public class UtilisateurTests
         Assert.False(u.DoitChangerMotDePasse);
         Assert.Equal("$2a$11$hash", u.MotDePasseHash.Value);
     }
+
+    [Fact]
+    public void Create_VersionMotDePasse_Zero()
+    {
+        Assert.Equal(0, CreateDefaultUtilisateur().VersionMotDePasse);
+    }
+
+    [Fact]
+    public void ChangerMotDePasse_IncrementeLaVersion()
+    {
+        var u = CreateDefaultUtilisateur();
+
+        u.ChangerMotDePasse("$2a$11$un");
+        u.ChangerMotDePasse("$2a$11$deux");
+
+        Assert.Equal(2, u.VersionMotDePasse);
+    }
+
+    [Fact]
+    public void ReinitialiserMotDePasse_RemplaceLeHash_RemetLeDrapeau_EtIncrementeLaVersion()
+    {
+        var u = CreateDefaultUtilisateur();
+        u.ChangerMotDePasse("$2a$11$choisi");
+
+        u.ReinitialiserMotDePasse("$2a$11$provisoire");
+
+        Assert.Equal("$2a$11$provisoire", u.MotDePasseHash.Value);
+        Assert.True(u.DoitChangerMotDePasse);
+        Assert.Equal(2, u.VersionMotDePasse);
+        Assert.True(u.EstActif);
+    }
+
+    [Fact]
+    public void ReinitialiserMotDePasse_HashVide_Refuse_RienNeChange()
+    {
+        var u = CreateDefaultUtilisateur();
+
+        Assert.Throws<ArgumentException>(() => u.ReinitialiserMotDePasse(""));
+
+        Assert.Equal(0, u.VersionMotDePasse);
+        Assert.False(u.DoitChangerMotDePasse);
+    }
+
+    [Fact]
+    public void ChangerRole_ChangementReel_IncrementeLaVersion_MemeRole_Non()
+    {
+        var u = CreateDefaultUtilisateur();
+
+        u.ChangerRole(RoleUtilisateur.Membre);
+        Assert.Equal(0, u.VersionMotDePasse);
+
+        u.ChangerRole(RoleUtilisateur.Admin);
+        Assert.Equal(RoleUtilisateur.Admin, u.Role);
+        Assert.Equal(1, u.VersionMotDePasse);
+    }
 }

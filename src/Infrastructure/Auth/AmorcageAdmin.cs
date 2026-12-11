@@ -43,13 +43,16 @@ public sealed class AmorcageAdmin
     private readonly IPasswordHasher _passwordHasher;
     private readonly IConfiguration _configuration;
     private readonly ILogger<AmorcageAdmin> _logger;
+    private readonly IEtatSessionService? _etatSession;
 
     public AmorcageAdmin(
         TontineDbContext db,
         IPasswordHasher passwordHasher,
         IConfiguration configuration,
-        ILogger<AmorcageAdmin> logger)
+        ILogger<AmorcageAdmin> logger,
+        IEtatSessionService? etatSession = null)
     {
+        _etatSession = etatSession;
         _db = db;
         _passwordHasher = passwordHasher;
         _configuration = configuration;
@@ -94,6 +97,10 @@ public sealed class AmorcageAdmin
         {
             existant.PromouvoirAdministrateurAmorce();
             await _db.SaveChangesAsync(cancellationToken);
+            // It may have been deactivated: its cached session state must not outlive the promotion.
+            if (_etatSession is not null)
+                await _etatSession.ActualiserAsync(
+                    existant.Id.Value, new EtatSession(existant.VersionMotDePasse, existant.EstActif), CancellationToken.None);
             _logger.LogInformation("Admin bootstrap: existing account {UserId} promoted Admin", existant.Id.Value);
             return ResultatAmorcage.ComptePromu;
         }

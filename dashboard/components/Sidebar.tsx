@@ -19,6 +19,7 @@ const gestionnaireNav: NavItem[] = [
 const adminNav: NavItem[] = [
   { label: "Vue d'ensemble", href: "/admin", icon: "grid", exact: true },
   { label: "Tontines", href: "/admin/tontines", icon: "list" },
+  { label: "Comptes", href: "/admin/comptes", icon: "users" },
   { label: "Alertes", href: "/admin/alertes", icon: "bell" },
 ];
 

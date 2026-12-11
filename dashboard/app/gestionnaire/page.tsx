@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { ApiError, apiFetch } from "@/lib/api";
+import { ApiError, apiFetch, reconnexionSi401 } from "@/lib/api";
 import { formatMontant, formatDate, libellePeriodicite, libelleStatutGroupe, libelleStatutMembre, doitSurLeTour,
   peutGerer, libelleRolesBureau, MESSAGE_HORS_BUREAU } from "@/lib/format";
 import type { MembreDto, TontineDto, VersementDto } from "@/lib/types";
@@ -21,12 +21,13 @@ async function charger(token: string, tontineId: string | null) {
   let echec: Echec | null = null;
   const q = tontineId ? `?tontineId=${encodeURIComponent(tontineId)}` : "";
   const tontine = await apiFetch<TontineDto>(`/api/v1/dashboard/gestionnaire/tontine${q}`, { token }).catch((e: unknown) => {
+    reconnexionSi401(e, "/gestionnaire");
     echec = echecDuStatut(e instanceof ApiError ? e.status : 0);
     return null;
   });
   if (!tontine) return { tontine: null, versements: [] as VersementDto[], echec: echec ?? ("erreur" as Echec) };
   const page = await apiFetch<{ items: VersementDto[] }>(`/api/v1/tontines/${tontine.id}/versements?page=1&pageSize=100`, { token })
-    .catch(() => ({ items: [] as VersementDto[] }));
+    .catch((e: unknown) => { reconnexionSi401(e, "/gestionnaire"); return { items: [] as VersementDto[] }; });
   return { tontine, versements: page.items ?? [], echec: null };
 }
 

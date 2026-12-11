@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, reconnexionSi401 } from "@/lib/api";
 import { formatMontant } from "@/lib/format";
 import type { AdminMetrics } from "@/lib/types";
 import { Card, EmptyState, Icon, PageHeader, Stat } from "@/components/ui";
@@ -11,7 +11,8 @@ const PROMETHEUS = process.env.NEXT_PUBLIC_PROMETHEUS_URL ?? "http://localhost:9
 
 export default async function VueEnsembleAdmin() {
   const token = (await cookies()).get("accessToken")?.value ?? "";
-  const metrics = await apiFetch<AdminMetrics>("/api/v1/dashboard/admin/metrics", { token }).catch(() => null);
+  const metrics = await apiFetch<AdminMetrics>("/api/v1/dashboard/admin/metrics", { token })
+    .catch((e: unknown) => { reconnexionSi401(e, "/admin"); return null; });
 
   if (!metrics) {
     return (

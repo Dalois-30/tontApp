@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { UUID_REGEX } from "./tontine";
+import { effacerSession } from "./sessionCookies";
 
 export { UUID_REGEX } from "./tontine";
+
+/** API error code (401) of a session ended by a password change or reset, or a deactivation. */
+export const CODE_SESSION_EXPIREE = "SESSION_EXPIREE";
 
 const API_BASE_URL = process.env.API_URL ?? "http://localhost:8080";
 
@@ -35,7 +39,10 @@ export async function proxyToApi(
     }
     const text = await apiRes.text();
     const data = text ? JSON.parse(text) : {};
-    return NextResponse.json(data, { status: apiRes.status });
+    const reponse = NextResponse.json(data, { status: apiRes.status });
+    // The API ended this session (password changed or reset elsewhere, account deactivated): the cookies go,
+    // so that the next page asks to log in again.
+    return apiRes.status === 401 && data?.code === CODE_SESSION_EXPIREE ? effacerSession(reponse) : reponse;
   } catch {
     return NextResponse.json({ error: "Erreur de connexion au serveur" }, { status: 502 });
   }
