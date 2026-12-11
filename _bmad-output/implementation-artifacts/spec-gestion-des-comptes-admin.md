@@ -2,7 +2,8 @@
 title: 'Gestion des comptes par l''admin : liste, création, réinitialisation, fin des anciennes sessions'
 type: 'feature'
 created: '2026-12-11'
-status: 'ready-for-dev'
+status: 'in-progress'
+baseline_commit: 'd4ff8d2b0dbd4000fcb6ea1f9123208b0943fb33'
 route: 'dispatch'
 review_loop_iteration: 0
 context: []
