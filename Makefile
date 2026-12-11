@@ -1,5 +1,5 @@
 # Commandes de dev locales (voir scripts/dev.sh)
-.PHONY: help up down api test test-lots test-front build restart logs psql reset seed donnees-tutoriel otp dashboard mobile mobile-apk
+.PHONY: help up down api test test-lots test-front build restart logs psql reset seed donnees-tutoriel otp dashboard mobile mobile-apk mobile-apk-release memoire-apk
 
 help: ## Liste des commandes
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -55,13 +55,36 @@ mobile: ## Lance Metro pour l'app Android branchée en USB (adb)
 
 # Gradle est gourmand : au moins APK_MIN_MO Mo libres avant de commencer.
 APK_MIN_MO ?= 4096
-mobile-apk: ## APK debug arm64 : prebuild --clean (requis après un changement de SDK Expo), bundle JS, gradlew
+# API appelée par l'APK (essais : l'API locale par adb reverse).
+MOBILE_API_URL ?= http://localhost:5243
+memoire-apk:
 	@libre=$$(awk '/MemAvailable/ {print int($$2/1024)}' /proc/meminfo); \
 	  if [ "$$libre" -lt $(APK_MIN_MO) ]; then echo "Mémoire insuffisante : $$libre Mo libres, $(APK_MIN_MO) requis." >&2; exit 1; fi; \
 	  echo "▶ $$libre Mo libres"
+
+mobile-apk: memoire-apk ## APK debug arm64, POUR ESSAIS SEULEMENT (non distribuable) : prebuild --clean, bundle JS, gradlew
 	cd mobile && CI=1 npx expo prebuild --platform android --clean --no-install
-	cd mobile && mkdir -p android/app/src/main/assets && EXPO_PUBLIC_API_URL=http://localhost:5243 npx expo export:embed \
+	cd mobile && mkdir -p android/app/src/main/assets && EXPO_PUBLIC_API_URL=$(MOBILE_API_URL) npx expo export:embed \
 	  --platform android --dev false --entry-file index.ts \
 	  --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
 	cd mobile/android && ANDROID_HOME=$${ANDROID_HOME:-$$HOME/Android/Sdk} ./gradlew app:assembleDebug -PreactNativeArchitectures=arm64-v8a
-	@echo "APK : mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+	@echo "APK d'essai (debug) : mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+
+# APK de production, signé avec la clé de l'association (hors dépôt, DEPLOIEMENT.md §3) :
+#   make mobile-apk-release MOBILE_API_URL=https://cotisations.taps.cm
+# avec ANDROID_KEYSTORE (chemin du .jks), ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
+mobile-apk-release: memoire-apk ## APK release arm64 signé (production) : MOBILE_API_URL=https://… et ANDROID_KEYSTORE* (voir DEPLOIEMENT.md §3)
+	@case "$(MOBILE_API_URL)" in https://*) ;; *) echo "MOBILE_API_URL doit être en https:// (ex. https://cotisations.taps.cm)." >&2; exit 1 ;; esac
+	@for v in ANDROID_KEYSTORE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do \
+	  [ -n "$$(printenv $$v)" ] || { echo "$$v manquante (DEPLOIEMENT.md §3)." >&2; exit 1; }; done
+	@[ -f "$$ANDROID_KEYSTORE" ] || { echo "Keystore introuvable : $$ANDROID_KEYSTORE" >&2; exit 1; }
+	cd mobile && CI=1 npx expo prebuild --platform android --clean --no-install
+	cd mobile/android && EXPO_PUBLIC_API_URL=$(MOBILE_API_URL) ANDROID_HOME=$${ANDROID_HOME:-$$HOME/Android/Sdk} \
+	  ./gradlew app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+	@sdk=$${ANDROID_HOME:-$$HOME/Android/Sdk}; apksigner=$$(ls -d "$$sdk"/build-tools/*/apksigner | sort -V | tail -n1); \
+	  [ -x "$$apksigner" ] || { echo "apksigner introuvable dans $$sdk/build-tools" >&2; exit 1; }; \
+	  "$$apksigner" sign --ks "$$ANDROID_KEYSTORE" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+	    --ks-key-alias "$$ANDROID_KEY_ALIAS" --key-pass env:ANDROID_KEY_PASSWORD \
+	    --out mobile/tontapp-release.apk mobile/android/app/build/outputs/apk/release/app-release.apk && \
+	  "$$apksigner" verify --print-certs mobile/tontapp-release.apk | head -n 3
+	@echo "APK de production signé : mobile/tontapp-release.apk"

@@ -1,0 +1,13 @@
+# Sauvegarde quotidienne de la base tontApp (pg_dump compressé, 14 jours gardés). DEPLOIEMENT.md §1.6.
+# Installé par : sed "s|@UTILISATEUR@|$USER|g; s|@DOSSIER@|$HOME/tontapp|g" … > /etc/systemd/system/…
+[Unit]
+Description=Sauvegarde de la base tontApp
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=@UTILISATEUR@
+WorkingDirectory=@DOSSIER@
+Environment=BACKUP_DIR=/var/backups/tontapp
+ExecStart=@DOSSIER@/prod.sh backup

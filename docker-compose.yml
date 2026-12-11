@@ -1,3 +1,4 @@
+# Pile complète locale (essai, supervision). PAS pour la production : voir deploiement/ et DEPLOIEMENT.md.
 services:
   api:
     image: ${DOCKER_REGISTRY}/${DOCKER_IMAGE_NAME}:${IMAGE_TAG:-latest}

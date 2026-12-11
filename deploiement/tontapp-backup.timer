@@ -1,0 +1,11 @@
+# Déclenche tontapp-backup.service chaque nuit (DEPLOIEMENT.md §1.6).
+[Unit]
+Description=Sauvegarde quotidienne de la base tontApp
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
