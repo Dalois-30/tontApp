@@ -63,3 +63,48 @@ export function pagingQuery(request: NextRequest): string {
   const t = tontineId && UUID_REGEX.test(tontineId) ? `&tontineId=${tontineId}` : "";
   return `page=${page}&pageSize=${pageSize}${t}`;
 }
+
+/** Path segment of a group proxy: a UUID or a known action word, nothing else reaches the API. */
+export const SEGMENT_GROUPE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z-]{3,20})$/i;
+
+/** Whether the segments of a group proxy path are acceptable (at most 5, each a UUID or an action word). */
+export function cheminGroupeValide(path: string[]): boolean {
+  return path.length <= 5 && path.every((s) => SEGMENT_GROUPE.test(s));
+}
+
+/**
+ * POSTs a member may send through /api/membre/tontines: [id, "votes", "responsable"], [id, "votes", voteId]
+ * and [id, "seances"]. Anything else (activate, close, remind…) belongs to the bureau's space.
+ */
+export function postMembreTontineAutorise(path: string[]): boolean {
+  const [id, action, cible, ...reste] = path;
+  if (!id || !UUID_REGEX.test(id) || reste.length > 0) return false;
+  if (action === "seances") return cible === undefined;
+  if (action === "votes") return cible === "responsable" || (!!cible && UUID_REGEX.test(cible));
+  return false;
+}
+
+/** Highest page number forwarded (a larger one is clamped): keeps the API's offset arithmetic sane. */
+export const PAGE_MAX = 10000;
+
+/** page (whole number 1..PAGE_MAX, clamped) and pageSize (1..100, default 20) of a paged list. */
+export function requetePage(sp: URLSearchParams, tailleParDefaut = 20): string {
+  const page = Math.min(PAGE_MAX, entierPositif(sp.get("page"), 1));
+  const taille = Math.min(100, entierPositif(sp.get("pageSize"), tailleParDefaut));
+  return `page=${page}&pageSize=${taille}`;
+}
+
+/**
+ * Query of a group's history (GET …/chronologie): categorie (a word), participantId (UUID) and q (free text,
+ * trimmed, at most 100 characters, encoded). Anything else is dropped. Empty string when no filter.
+ */
+export function requeteChronologie(sp: URLSearchParams): string {
+  const parts: string[] = [];
+  const categorie = sp.get("categorie");
+  if (categorie && /^[a-z]{3,20}$/.test(categorie)) parts.push(`categorie=${categorie}`);
+  const participantId = sp.get("participantId");
+  if (participantId && UUID_REGEX.test(participantId)) parts.push(`participantId=${participantId}`);
+  const q = (sp.get("q") ?? "").trim().slice(0, 100);
+  if (q) parts.push(`q=${encodeURIComponent(q)}`);
+  return parts.length ? `?${parts.join("&")}` : "";
+}

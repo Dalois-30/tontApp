@@ -5,6 +5,8 @@ export interface TontineDto {
   nom: string;
   description: string;
   montantCotisation: number;
+  /** Currency of the contribution (XAF shown as FCFA) */
+  devise?: string;
   periodicite: string;
   maxMembres: number;
   status: string;
@@ -183,6 +185,8 @@ export interface ParticipantProjet {
   avance: number;
   dateAdhesion: string;
   echeances: EcheanceProjet[] | null;
+  utilisateurId?: string | null;
+  statut?: "Actif" | "Suspendu" | "Demissionnaire" | "Exclu";
 }
 
 export interface PaiementProjet {
@@ -196,6 +200,8 @@ export interface PaiementProjet {
   saisiLe: string;
   decideLe: string | null;
   motif: string | null;
+  saisiParNom?: string | null;
+  decideParNom?: string | null;
 }
 
 export interface DepenseProjet {
@@ -237,4 +243,104 @@ export interface ProjetDetails {
   /** Caller's roles in the project bureau: responsable runs it, trésorier validates. */
   mesRoles?: string[];
   bureau?: { responsableId: string; responsableNom: string; tresorierId: string; tresorierNom: string };
+}
+
+// ── Espace membre ──────────────────────────────────────────────────
+
+/** GET /tontines/mes-tontines item: tontines the caller runs or has joined. */
+export interface TontineResume {
+  id: string;
+  name: string;
+  description: string | null;
+  contributionAmount: number;
+  currency: string;
+  periodicity: string;
+  status: string;
+  maxMembers: number;
+  currentMemberCount: number;
+  gestionnaireId: string;
+  createdAt: string;
+}
+
+/** GET /membres/moi/versements item. Statut: EnAttente | Confirme | Echoue. */
+export interface VersementMoi {
+  id: string;
+  tontineId: string;
+  payeurId: string;
+  tourId: string;
+  montant: number;
+  devise: string;
+  statut: string;
+  referenceExterne: string | null;
+  createdAt: string;
+  confirmedAt: string | null;
+}
+
+export type ModeVote = "MajoriteDesVotants" | "MajoriteDesMembres" | "DeuxTiersDesMembres";
+
+export interface MembreGroupe {
+  utilisateurId: string;
+  nom: string;
+  actif: boolean;
+  roles: string[];
+}
+
+export interface Vote {
+  id: string;
+  objet: string;
+  candidatId: string;
+  candidatNom: string;
+  proposeParNom: string;
+  ouvertLe: string;
+  fermeLe: string;
+  statut: "Ouvert" | "Adopte" | "Rejete";
+  pour: number;
+  contre: number;
+  electeurs: number;
+  monVote: boolean | null;
+  peutVoter: boolean;
+  mode: ModeVote;
+  quorumPourcent: number;
+  closLe: string | null;
+}
+
+export interface Seance {
+  id: string;
+  date: string;
+  titre: string;
+  lieu: string | null;
+  presents: string[];
+  ordreDuJour: string | null;
+  compteRendu: string;
+  decisions: string[];
+  auteurNom: string;
+  redigeeLe: string;
+}
+
+/** GET /{projets|tontines}/{id}/gouvernance: bureau, votes and séances, readable by every member. */
+export interface Gouvernance {
+  type: string;
+  groupeId: string;
+  groupeNom: string;
+  bureau: { responsableId: string; responsableNom: string; tresorierId: string; tresorierNom: string };
+  regles: { modeVote: ModeVote; quorumPourcent: number; dureeVoteJours: number };
+  mesRoles: string[];
+  membres: MembreGroupe[];
+  votes: Vote[];
+  seances: Seance[];
+  journalValide: boolean;
+}
+
+export type CategorieEvenement = "paiements" | "paliers" | "depenses" | "membres" | "gouvernance" | "votes" | "seances" | "projet";
+
+/** GET /{projets|tontines}/{id}/chronologie item, newest first. */
+export interface Evenement {
+  horodatage: string;
+  categorie: CategorieEvenement;
+  action: string;
+  resume: string;
+  acteurNom: string;
+  participantId: string | null;
+  source: string;
+  sequence: number;
 }

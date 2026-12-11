@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { erreurFormulaire, espaceParRole } from "@/lib/motDePasse";
+import { destinationApresConnexion, erreurFormulaire } from "@/lib/motDePasse";
 
 /**
  * Current password, new one and its confirmation. On success the session is renewed by the route; when
@@ -34,7 +34,7 @@ export default function ChangerMotDePasseForm({ force = false }: { force?: boole
       if (!res.ok) { setErreur(data.error ?? "Le mot de passe n'a pas pu être changé."); return; }
       if (data.reconnexion) { router.push("/login"); router.refresh(); return; }
       setAncien(""); setNouveau(""); setConfirmation("");
-      if (force) { router.push(espaceParRole(data.role)); router.refresh(); return; }
+      if (force) { router.push(destinationApresConnexion({ espace: data.espace, role: data.role })); router.refresh(); return; }
       setSucces("Votre mot de passe a été changé.");
     } catch {
       setErreur("Le serveur ne répond pas. Réessayez dans un instant.");

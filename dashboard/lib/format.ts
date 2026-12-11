@@ -136,4 +136,4 @@ export function libelleRolesBureau(t: AvecRoles): string {
 
 /** Shown when the API refuses the bureau's space (403): the account sits on no bureau. */
 export const MESSAGE_HORS_BUREAU =
-  "Cet espace est réservé au bureau d'une tontine : son responsable et son trésorier. Vous n'êtes responsable ni trésorier d'aucune tontine ; suivez vos cotisations depuis l'application mobile.";
+  "Cet espace est réservé au bureau d'une tontine : son responsable et son trésorier. Vous n'êtes responsable ni trésorier d'aucune tontine ; suivez vos cotisations depuis votre espace membre.";

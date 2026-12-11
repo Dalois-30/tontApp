@@ -2,7 +2,7 @@
 title: 'Espace membre sur le web (sans installation)'
 type: 'feature'
 created: '2026-12-11'
-status: 'in-progress'
+status: 'done'
 baseline_commit: '5fbf495d3a6952ff9afae7a0b5e6f96632892c4a'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -51,11 +51,11 @@ context: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `dashboard/app/membre/page.tsx` -- mes projets et tontines.
-- [ ] `dashboard/app/membre/projets/[id]/page.tsx` (+ composants) -- situation, membres, déclaration, palier, bureau/votes/séances/chronologie.
-- [ ] `dashboard/app/membre/tontines/[id]/page.tsx` -- tour actuel, mes versements.
-- [ ] proxys Next manquants, redirection après login, middleware, Sidebar, accueil.
-- [ ] Tests vitest des composants et de la redirection ; vérification Playwright à 360 px.
+- [x] `dashboard/app/membre/page.tsx` -- mes projets et tontines.
+- [x] `dashboard/app/membre/projets/[id]/page.tsx` (+ composants) -- situation, membres, déclaration, palier, bureau/votes/séances/chronologie.
+- [x] `dashboard/app/membre/tontines/[id]/page.tsx` -- tour actuel, mes versements.
+- [x] proxys Next manquants, redirection après login, middleware, Sidebar, accueil.
+- [x] Tests vitest des composants et de la redirection ; vérification Playwright à 360 px.
 
 **Acceptance Criteria:**
 - Given un membre créé par l'Admin, when il se connecte sur le web depuis un téléphone, change son mot de passe et déclare un paiement, then le trésorier le voit à valider dans `/gestionnaire/paiements`.
@@ -65,6 +65,23 @@ context: []
 ## Spec Change Log
 
 ## Review Triage Log
+
+| # | Constat (source) | Verdict | Preuve | Suite |
+|---|---|---|---|---|
+| 1 | Pas de compte rendu de séance sur le web (rapport d'implémentation) | medium | parité mobile exigée | patch |
+| 2 | Proxy tontines membre : tout POST relayé (blind, edge) | medium | `SEGMENT_GROUPE` large | patch (votes et séances seulement) |
+| 3 | Trésorier de projet non reconnu comme bureau ; échec partiel ; pas de délai ; jeton vide ; 2 appels par page (blind, edge, verif) | medium | `role === "gestionnaire"` seul | patch |
+| 4 | Destination après connexion et espace de `/profil` non testés (verif) | medium | logique inline | patch (helpers purs testés) |
+| 5 | Filtrage par statut incohérent entre projet et tontine ; membres suspendus (blind, edge) | medium | lecture des deux pages | patch |
+| 6 | Échecs de chargement affichés comme listes vides ou page blanche ; erreurs de rechargement muettes (blind, edge) | medium | `mes.ok ? … : []`, `Promise.all` | patch |
+| 7 | Montants au-delà de l'entier sûr (edge) | low | `Number()` | patch |
+| 8 | Listes plafonnées ou non bornées (blind) | medium | 100 versements, chronologie entière | patch (« Voir plus ») |
+| 9 | « 5,000 XAF » ; date invalide qui fait planter (blind, edge) | low | `messageErreur`, `Intl` | patch |
+| 10 | Proposer un responsable pendant un vote ouvert ; libellé indéfini ; corps non JSON ; `<dl>` invalide (blind, edge) | low | `Gouvernance.tsx` | patch |
+| 11 | Légende « à venir », tri des non-classés, devise codée en dur (blind) | low | lecture | patch |
+| 12 | Duplication entre les deux pages (blind) | low | blocs copiés ; la dérive du point 5 en vient | patch (factorisation) |
+| 13 | `membreId` du bureau et `expirationJours` non vérifiés ; surlignage de la barre latérale (verif, blind) | medium | aucun test du corps transmis | patch |
+| 14 | Motifs ARIA incomplets des onglets et puces (navigation au clavier) (blind) | low | cosmétique ; public mobile tactile | rejeté |
 
 ## Verification
 

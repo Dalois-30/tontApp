@@ -2,7 +2,8 @@ import { SignJWT } from "jose";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  autoriseAvantChangement, CHEMIN_CHANGEMENT, doitChangerMotDePasse, erreurFormulaire, erreurMotDePasse, espaceParRole,
+  autoriseAvantChangement, CHEMIN_CHANGEMENT, destinationApresConnexion, doitChangerMotDePasse, erreurFormulaire,
+  erreurMotDePasse, espaceParRole,
 } from "./motDePasse";
 import { infosJeton } from "./sessionCookies";
 import { PUT } from "@/app/api/profil/mot-de-passe/route";
@@ -49,7 +50,20 @@ describe("première connexion", () => {
   });
   it("espace par rôle", () => {
     expect(espaceParRole("Admin")).toBe("/admin");
-    expect(espaceParRole("Membre")).toBe("/gestionnaire");
+    expect(espaceParRole("Membre")).toBe("/membre");
+  });
+  it("destination après connexion : changement, page demandée, espace du serveur, puis rôle", () => {
+    expect(destinationApresConnexion({ doitChangerMotDePasse: true, callbackUrl: "/membre", espace: "/admin" })).toBe(CHEMIN_CHANGEMENT);
+    expect(destinationApresConnexion({ callbackUrl: "/membre/projets/x", espace: "/gestionnaire" })).toBe("/membre/projets/x");
+    expect(destinationApresConnexion({ callbackUrl: null, espace: "/gestionnaire", role: "Membre" })).toBe("/gestionnaire");
+    expect(destinationApresConnexion({ espace: null, role: "Admin" })).toBe("/admin");
+    expect(destinationApresConnexion({ role: "Membre" })).toBe("/membre");
+  });
+  it("destination : un retour hors du site ou un espace inconnu est ignoré", () => {
+    for (const callbackUrl of ["https://evil.example", "//evil.example", "/\\evil.example", "javascript:alert(1)"]) {
+      expect(destinationApresConnexion({ callbackUrl, role: "Membre" })).toBe("/membre");
+    }
+    expect(destinationApresConnexion({ espace: "https://evil.example", role: "Membre" })).toBe("/membre");
   });
 
   const req = async (chemin: string, claims: Record<string, unknown>) =>
@@ -69,6 +83,37 @@ describe("première connexion", () => {
     const res = await middleware(await req(CHEMIN_CHANGEMENT, { sub: "u", mdp_a_changer: "true" }));
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);
+  });
+  it("middleware : /membre ouvert à tout compte connecté (membre, gestionnaire, admin)", async () => {
+    for (const role of ["Membre", "Gestionnaire", "Admin"]) {
+      const res = await middleware(await req("/membre/projets/x", { sub: "u", [ROLE]: role }));
+      expect(res.headers.get("location")).toBeNull();
+      expect(res.status).toBe(200);
+    }
+  });
+  it("middleware : l'espace absent est calculé une fois et gardé en cookie httpOnly, lié au compte", async () => {
+    fetchMock.mockImplementation(async (url) =>
+      new URL(url).pathname.endsWith("/gestionnaire/tontines") ? Response.json([{ id: "t" }]) : Response.json([]));
+    const res = await middleware(await req("/membre", { sub: "u1", [ROLE]: "Membre" }));
+    expect(res.cookies.get("espace")?.value).toBe("u1|/gestionnaire");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockClear();
+    const deja = new NextRequest("http://localhost:3000/membre", {
+      headers: { cookie: `accessToken=${await jeton({ sub: "u1", [ROLE]: "Membre" })}; espace=u1|/gestionnaire` },
+    });
+    const res2 = await middleware(deja);
+    expect(res2.cookies.get("espace")).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("middleware : API injoignable, l'espace n'est pas gardé (on réessaiera)", async () => {
+    fetchMock.mockRejectedValue(new TypeError("fetch failed"));
+    const res = await middleware(await req("/profil", { sub: "u1", [ROLE]: "Membre" }));
+    expect(res.status).toBe(200);
+    expect(res.cookies.get("espace")).toBeUndefined();
+  });
+  it("middleware : /membre sans session renvoie à la connexion", async () => {
+    const res = await middleware(new NextRequest("http://localhost:3000/membre"));
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
   });
   it("middleware : sans drapeau, l’admin arrive sur /admin", async () => {
     const res = await middleware(await req("/admin", { sub: "u", [ROLE]: "Admin" }));
@@ -98,12 +143,15 @@ describe("route /api/profil/mot-de-passe", () => {
     const nouveauJeton = await jeton({ [ROLE]: "Gestionnaire" });
     fetchMock
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(Response.json({ accessToken: nouveauJeton, refreshToken: "r2" }));
+      .mockResolvedValueOnce(Response.json({ accessToken: nouveauJeton, refreshToken: "r2" }))
+      // Bureau seats of the new session: on the bureau of one tontine.
+      .mockResolvedValueOnce(Response.json([{ id: "t" }]))
+      .mockResolvedValueOnce(Response.json([]));
 
     const res = await put({ ancien: "Provisoire1", nouveau: "Lumiere2026" });
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ success: true, role: "Gestionnaire" });
+    expect(await res.json()).toEqual({ success: true, role: "Gestionnaire", espace: "/gestionnaire" });
     const [, loginInit] = fetchMock.mock.calls[1];
     expect(JSON.parse(String(loginInit?.body))).toEqual({ telephone: "+237670000003", motDePasse: "Lumiere2026" });
     expect(res.cookies.get("accessToken")?.value).toBe(nouveauJeton);
@@ -135,7 +183,49 @@ describe("route /api/auth/login", () => {
     const res = await login(new NextRequest("http://localhost:3000/api/auth/login", {
       method: "POST", body: JSON.stringify({ telephone: "+237670000003", motDePasse: "Provisoire1" }),
     }));
-    expect(await res.json()).toEqual({ success: true, role: "Membre", doitChangerMotDePasse: true });
+    expect(await res.json()).toEqual({ success: true, role: "Membre", espace: null, doitChangerMotDePasse: true });
     expect(infosJeton(accessToken).doitChangerMotDePasse).toBe(true);
+    // The API refuses everything until the password is changed: no seat lookup.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  const connexion = async (claims: Record<string, unknown>, tontines: unknown, projets: unknown) => {
+    const accessToken = await jeton(claims);
+    fetchMock.mockResolvedValueOnce(Response.json({ accessToken, refreshToken: "r" }));
+    if (tontines !== undefined) fetchMock.mockResolvedValueOnce(tontines as Response);
+    if (projets !== undefined) fetchMock.mockResolvedValueOnce(projets as Response);
+    const res = await login(new NextRequest("http://localhost:3000/api/auth/login", {
+      method: "POST", body: JSON.stringify({ telephone: "+237670000003", motDePasse: "Secret2026" }),
+    }));
+    dernierCookie = res.cookies.get("espace")?.value;
+    return (await res.json()).espace;
+  };
+  let dernierCookie: string | undefined;
+
+  it("membre sans siège au bureau : espace membre", async () => {
+    expect(await connexion({ [ROLE]: "Membre" }, Response.json([]), Response.json([{ role: "participant" }]))).toBe("/membre");
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(new URL(url).pathname).toBe("/api/v1/dashboard/gestionnaire/tontines");
+    expect(new Headers(init?.headers).get("Authorization")).toMatch(/^Bearer /);
+  });
+
+  it("responsable ou trésorier d'une tontine : espace du bureau", async () => {
+    expect(await connexion({ sub: "u7", [ROLE]: "Membre" }, Response.json([{ id: "t" }]), Response.json([]))).toBe("/gestionnaire");
+    expect(dernierCookie).toBe("u7|/gestionnaire");
+  });
+
+  it("bureau d'un projet seulement : espace du bureau", async () => {
+    expect(await connexion({ [ROLE]: "Gestionnaire" }, Response.json([]), Response.json([{ role: "gestionnaire" }]))).toBe("/gestionnaire");
+  });
+
+  it("administrateur : administration, sans interroger les sièges", async () => {
+    expect(await connexion({ [ROLE]: "Admin" }, undefined, undefined)).toBe("/admin");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("sièges illisibles (API en erreur) : espace membre, ouvert à tous", async () => {
+    expect(await connexion({ sub: "u7", [ROLE]: "Membre" }, Response.json({ error: "x" }, { status: 500 }), Response.json([]))).toBe("/membre");
+    // A guess is not kept: the next page asks again.
+    expect(dernierCookie).toBeUndefined();
   });
 });

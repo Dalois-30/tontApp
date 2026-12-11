@@ -18,6 +18,8 @@ import * as decisionMembre from "@/app/api/tontines/[id]/membres/[membreId]/[dec
 import * as regles from "@/app/api/tontines/[id]/regles/route";
 import * as versementAction from "@/app/api/versements/[id]/[action]/route";
 import * as versementManuel from "@/app/api/versements/manuel/route";
+import * as membreTontines from "@/app/api/membre/tontines/[[...path]]/route";
+import * as membreVersements from "@/app/api/membre/versements/route";
 
 const ID = "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b";
 const ID2 = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
@@ -96,6 +98,12 @@ const ROUTES: { fichier: string; appeler: (jeton: string | null) => Promise<Resp
     appeler: (j) => profilMotDePasse.PUT(requete("", j, { method: "PUT", body: { ancien: "Provisoire1", nouveau: "Nouveau2026" } })),
     chemin: "/api/v1/auth/mot-de-passe",
   },
+  {
+    fichier: "membre/tontines/[[...path]]",
+    appeler: (j) => membreTontines.GET(requete("", j), params({ path: [ID, "details"] })),
+    chemin: `/api/v1/tontines/${ID}/details`,
+  },
+  { fichier: "membre/versements", appeler: (j) => membreVersements.GET(requete(`?tontineId=${ID}`, j)), chemin: `/api/v1/membres/moi/versements?tontineId=${ID}` },
   { fichier: "projets/[[...path]]", appeler: (j) => projets.GET(requete("", j), params({ path: [ID] })), chemin: `/api/v1/projets/${ID}` },
   {
     fichier: "relancer",
@@ -196,6 +204,132 @@ describe("routes proxy", () => {
     const res = await paiements.GET(requete(""));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(502);
+  });
+});
+
+describe("espace membre", () => {
+  const corps = () => JSON.parse(String(fetchMock.mock.calls[0][1]?.body ?? "null"));
+
+  it("mes tontines, gouvernance et vote d'une tontine", async () => {
+    await membreTontines.GET(requete(""), params({ path: ["mes-tontines"] }));
+    expect(appel().chemin).toBe("/api/v1/tontines/mes-tontines");
+    fetchMock.mockClear();
+    await membreTontines.GET(requete(""), params({ path: [ID, "gouvernance"] }));
+    expect(appel().chemin).toBe(`/api/v1/tontines/${ID}/gouvernance`);
+    fetchMock.mockClear();
+    await membreTontines.POST(requete("", "jeton", { method: "POST", body: { pour: true } }), params({ path: [ID, "votes", ID2] }));
+    expect(appel().chemin).toBe(`/api/v1/tontines/${ID}/votes/${ID2}`);
+    expect(corps()).toEqual({ pour: true });
+  });
+
+  it("versements d'une tontine : page et taille bornées, rien d'autre", async () => {
+    await membreTontines.GET(requete("?page=2&pageSize=500&evil=1"), params({ path: [ID, "versements"] }));
+    expect(appel().chemin).toBe(`/api/v1/tontines/${ID}/versements?page=2&pageSize=100`);
+  });
+
+  it("versements d'une tontine : page entière entre 1 et 10000", async () => {
+    const cas: [string, string][] = [
+      ["?page=99999999", "page=10000"], ["?page=-3", "page=1"], ["?page=2.7", "page=2"], ["?page=abc", "page=1"],
+      ["?page=1e400", "page=1"],
+    ];
+    for (const [q, attendu] of cas) {
+      fetchMock.mockClear();
+      await membreTontines.GET(requete(q), params({ path: [ID, "versements"] }));
+      expect(appel().chemin).toBe(`/api/v1/tontines/${ID}/versements?${attendu}&pageSize=20`);
+    }
+  });
+
+  it("POST d'un membre : votes et rapport de séance seulement", async () => {
+    await membreTontines.POST(requete("", "jeton", { method: "POST", body: { utilisateurId: ID2 } }), params({ path: [ID, "votes", "responsable"] }));
+    expect(appel().chemin).toBe(`/api/v1/tontines/${ID}/votes/responsable`);
+    expect(corps()).toEqual({ utilisateurId: ID2 });
+    fetchMock.mockClear();
+    const seance = { date: "2026-11-14", titre: "AG", compteRendu: "ok", presents: [], decisions: [] };
+    await membreTontines.POST(requete("", "jeton", { method: "POST", body: seance }), params({ path: [ID, "seances"] }));
+    expect(appel().chemin).toBe(`/api/v1/tontines/${ID}/seances`);
+    expect(corps()).toEqual(seance);
+  });
+
+  it("POST d'une action du bureau par l'espace membre : 400 sans appel", async () => {
+    const interdits = [
+      [ID, "activate"], [ID, "close"], [ID, "relancer"], [ID, "rounds"], [ID, "votes"], [ID, "votes", "x-y-z"],
+      [ID, "votes", ID2, "extra"], [ID, "seances", ID2], ["mes-tontines"], [ID], ["pas-un-id", "seances"],
+    ];
+    for (const path of interdits) {
+      const res = await membreTontines.POST(requete("", "jeton", { method: "POST", body: {} }), params({ path }));
+      expect(res.status, path.join("/")).toBe(400);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("historique (projet et tontine) : seuls les filtres connus passent, texte encodé et borné", async () => {
+    const q = encodeURIComponent(" moteur & co ");
+    await projets.GET(requete(`?categorie=paiements&participantId=${ID2}&q=${q}&evil=1`), params({ path: [ID, "chronologie"] }));
+    expect(appel().chemin).toBe(`/api/v1/projets/${ID}/chronologie?categorie=paiements&participantId=${ID2}&q=moteur%20%26%20co`);
+    fetchMock.mockClear();
+    await membreTontines.GET(requete(`?categorie=../x&participantId=abc&q=${"a".repeat(300)}`), params({ path: [ID, "chronologie"] }));
+    expect(appel().chemin).toBe(`/api/v1/tontines/${ID}/chronologie?q=${"a".repeat(100)}`);
+  });
+
+  it("segment invalide ou chemin vide : 400 sans appel", async () => {
+    const cas = [
+      membreTontines.GET(requete(""), params({ path: [] })),
+      membreTontines.GET(requete(""), params({ path: [ID, "..%2F"] })),
+      membreTontines.GET(requete(""), params({ path: ["a", "b", "c", "d", "e", "f"] })),
+      projets.GET(requete(""), params({ path: [ID, "x/y"] })),
+    ];
+    for (const res of await Promise.all(cas)) expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("mes versements : tontineId malformé écarté", async () => {
+    await membreVersements.GET(requete("?tontineId=abc"));
+    expect(appel().chemin).toBe("/api/v1/membres/moi/versements");
+  });
+
+  it("déclaration d'un membre (sans membreId) : moyen et référence transmis", async () => {
+    await versementManuel.POST(requete("", "jeton", {
+      method: "POST", body: { tontineId: ID, tourId: ID2, montant: 10000, moyen: " MTN MoMo ", reference: "TX-42", x: 1 },
+    }));
+    expect(corps()).toEqual({ tontineId: ID, tourId: ID2, montant: 10000, descriptionPreuve: "", moyen: "MTN MoMo", reference: "TX-42" });
+  });
+
+  it("déclaration du bureau pour un membre : membreId valide transmis dans le corps", async () => {
+    await versementManuel.POST(requete("", "jeton", {
+      method: "POST", body: { tontineId: ID, tourId: ID2, membreId: ID2, montant: 5000, descriptionPreuve: "Reçu 12" },
+    }));
+    expect(appel().chemin).toBe("/api/v1/versements/manuel");
+    expect(corps()).toEqual({ tontineId: ID, tourId: ID2, membreId: ID2, montant: 5000, descriptionPreuve: "Reçu 12" });
+  });
+
+  it("déclaration : montant nul, négatif, infini ou au-delà de l'entier sûr refusé (400 sans appel)", async () => {
+    for (const montant of [0, -5, Number.MAX_SAFE_INTEGER + 2, "5000"]) {
+      const res = await versementManuel.POST(requete("", "jeton", { method: "POST", body: { tontineId: ID, tourId: ID2, montant } }));
+      expect(res.status).toBe(400);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("invitation d'un projet : expirationJours=30 transmis, valeur invalide écartée", async () => {
+    await projets.POST(requete("?expirationJours=30", "jeton", { method: "POST", body: {} }), params({ path: [ID, "invitation"] }));
+    expect(appel().chemin).toBe(`/api/v1/projets/${ID}/invitation?expirationJours=30`);
+    for (const q of ["?expirationJours=abc", "?expirationJours=999", "?expirationJours=-1", "?expirationJours=3%26x=1"]) {
+      fetchMock.mockClear();
+      await projets.POST(requete(q, "jeton", { method: "POST", body: {} }), params({ path: [ID, "invitation"] }));
+      expect(appel().chemin).toBe(`/api/v1/projets/${ID}/invitation`);
+    }
+  });
+
+  it("déclaration : membreId malformé refusé (400 sans appel)", async () => {
+    const res = await versementManuel.POST(requete("", "jeton", { method: "POST", body: { tontineId: ID, tourId: ID2, membreId: "x", montant: 1 } }));
+    expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("déclaration d'un paiement de projet par le membre : corps transmis tel quel", async () => {
+    await projets.POST(requete("", "jeton", { method: "POST", body: { montant: 5000, moyen: "Espèces" } }), params({ path: [ID, "paiements"] }));
+    expect(appel().chemin).toBe(`/api/v1/projets/${ID}/paiements`);
+    expect(corps()).toEqual({ montant: 5000, moyen: "Espèces" });
   });
 });
 

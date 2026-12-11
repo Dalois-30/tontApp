@@ -3,7 +3,7 @@
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Logo } from "@/components/Sidebar";
-import { CHEMIN_CHANGEMENT, espaceParRole } from "@/lib/motDePasse";
+import { destinationApresConnexion } from "@/lib/motDePasse";
 
 function LoginForm() {
   const router = useRouter();
@@ -30,7 +30,7 @@ function LoginForm() {
         return;
       }
       // Provisional password (account created by the administration): choose one's own first.
-      router.push(data.doitChangerMotDePasse ? CHEMIN_CHANGEMENT : callbackUrl ?? espaceParRole(data.role));
+      router.push(destinationApresConnexion({ ...data, callbackUrl }));
       router.refresh();
     } catch {
       setError("Le serveur ne répond pas. Vérifiez que l'API est démarrée.");
@@ -66,14 +66,14 @@ export default function LoginPage() {
         <div className="w-full max-w-sm mx-auto space-y-8">
           <Logo />
           <div className="space-y-1.5">
-            <h1 className="text-[26px] font-semibold text-ink">Espace du bureau</h1>
-            <p className="text-ink-2">Responsables et trésoriers : encaissez, validez et suivez les cotisations de vos groupes.</p>
+            <h1 className="text-[26px] font-semibold text-ink">Se connecter</h1>
+            <p className="text-ink-2">Membres : suivez et déclarez vos cotisations. Responsables et trésoriers : validez et suivez celles de vos groupes.</p>
           </div>
           <Suspense fallback={<p className="text-muted">Chargement…</p>}>
             <LoginForm />
           </Suspense>
           <p className="text-[12.5px] text-muted">
-            Les membres utilisent l&apos;application mobile. Ce tableau de bord est réservé au bureau des tontines (responsable, trésorier) et aux administrateurs.
+            Pas besoin d&apos;installer l&apos;application : votre espace membre s&apos;ouvre aussi dans le navigateur de votre téléphone, avec le même numéro et le même mot de passe.
           </p>
         </div>
       </div>

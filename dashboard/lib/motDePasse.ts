@@ -25,9 +25,27 @@ export function autoriseAvantChangement(pathname: string): boolean {
   return p === CHEMIN_CHANGEMENT || p === "/api/profil/mot-de-passe";
 }
 
-/** Space opened after login (or after the forced change), by platform role. */
+/**
+ * Fallback space when the server could not tell which one to open (see lib/espace.ts): the Admin's
+ * administration, otherwise the member's space, open to every account (it links to the bureau's space).
+ */
 export function espaceParRole(role: string | null | undefined): string {
-  return role === "Admin" ? "/admin" : "/gestionnaire";
+  return role === "Admin" ? "/admin" : "/membre";
+}
+
+/**
+ * Page to open after login or after choosing a password: the change page while the password is
+ * provisional, else the page asked before login (a path of this site only), else the space the server
+ * chose, else the fallback by role.
+ */
+export function destinationApresConnexion(r: {
+  doitChangerMotDePasse?: boolean; callbackUrl?: string | null; espace?: string | null; role?: string | null;
+}): string {
+  if (r.doitChangerMotDePasse) return CHEMIN_CHANGEMENT;
+  const retour = r.callbackUrl;
+  if (retour && retour.startsWith("/") && !retour.startsWith("//") && !retour.startsWith("/\\")) return retour;
+  if (r.espace && ["/admin", "/gestionnaire", "/membre"].includes(r.espace)) return r.espace;
+  return espaceParRole(r.role);
 }
 
 /** First rule the password breaks (same as the API), or null. */

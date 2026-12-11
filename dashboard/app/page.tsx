@@ -37,7 +37,7 @@ export default function Accueil() {
       <header className="border-b border-line bg-surface">
         <nav className="mx-auto max-w-6xl px-4 md:px-8 h-16 flex items-center justify-between">
           <Logo />
-          <Link href="/login" className="btn-secondary">Espace gestionnaire</Link>
+          <Link href="/login" className="btn-secondary">Se connecter</Link>
         </nav>
       </header>
 
@@ -52,7 +52,7 @@ export default function Accueil() {
             les membres le consultent sur leur téléphone, le gestionnaire valide chaque mouvement.
           </p>
           <div className="flex flex-wrap gap-3">
-            <Link href="/login" className="btn-primary h-11 px-5 text-[14px]">Ouvrir le tableau de bord <Icon name="arrow" /></Link>
+            <Link href="/login" className="btn-primary h-11 px-5 text-[14px]">Se connecter <Icon name="arrow" /></Link>
             <a href="#fonctions" className="btn-ghost h-11 px-4 text-[14px]">Voir les fonctions</a>
           </div>
         </div>
@@ -100,7 +100,7 @@ export default function Accueil() {
       <section className="mx-auto max-w-6xl px-4 md:px-8 py-16 space-y-8">
         <div className="space-y-2">
           <h2 className="text-[26px] font-semibold text-ink">Offres</h2>
-          <p className="text-ink-2">L&apos;abonnement concerne le gestionnaire. Les membres utilisent l&apos;application gratuitement.</p>
+          <p className="text-ink-2">L&apos;abonnement concerne le gestionnaire. Les membres utilisent l&apos;application ou le site gratuitement.</p>
         </div>
         <div className="grid gap-4 md:grid-cols-3">
           {offres.map((o) => (

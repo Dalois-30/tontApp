@@ -4,18 +4,21 @@ import Sidebar, { RolePlateformeProvider } from "@/components/Sidebar";
 import ChangerMotDePasseForm from "@/components/ChangerMotDePasseForm";
 import { Card, PageHeader } from "@/components/ui";
 import { CHEMIN_CHANGEMENT } from "@/lib/motDePasse";
-import { getSession } from "@/lib/session";
+import { getEspace, getSession } from "@/lib/session";
+import { navigationDuProfil } from "@/lib/espace";
 
 export const metadata = { title: "Mon profil" };
 
 export default async function ProfilPage() {
   const session = await getSession();
   if (session.doitChangerMotDePasse) redirect(CHEMIN_CHANGEMENT);
+  // The profile belongs to no space: show the account's own (administration, bureau's or member's).
+  const nav = navigationDuProfil(session.role, await getEspace());
   return (
     <RolePlateformeProvider role={session.role}>
       <div className="lg:flex min-h-screen">
         <Suspense fallback={null}>
-          <Sidebar role={session.role} nom={session.nom} />
+          <Sidebar role={session.role} nom={session.nom} siegeBureau={nav.siegeBureau} espace={nav.espace} />
         </Suspense>
         <main className="flex-1 min-w-0 px-4 md:px-8 py-6 md:py-8">
           <div className="mx-auto max-w-2xl space-y-6">

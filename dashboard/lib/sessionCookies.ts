@@ -1,18 +1,20 @@
 import { NextResponse } from "next/server";
 import { decodeJwt } from "jose";
 import { CLAIM_ROLE, doitChangerMotDePasse } from "./motDePasse";
+import { COOKIE_ESPACE } from "./espace";
 
 /** What the login page needs from a fresh token (display only: the API enforces every right). */
-export function infosJeton(accessToken: string): { role: string | null; doitChangerMotDePasse: boolean; telephone: string } {
+export function infosJeton(accessToken: string): { sub: string; role: string | null; doitChangerMotDePasse: boolean; telephone: string } {
   try {
     const claims = decodeJwt(accessToken) as Record<string, unknown>;
     return {
+      sub: String(claims["sub"] ?? ""),
       role: (claims[CLAIM_ROLE] as string | undefined) ?? null,
       doitChangerMotDePasse: doitChangerMotDePasse(claims),
       telephone: String(claims["telephone"] ?? ""),
     };
   } catch {
-    return { role: null, doitChangerMotDePasse: false, telephone: "" };
+    return { sub: "", role: null, doitChangerMotDePasse: false, telephone: "" };
   }
 }
 
@@ -39,5 +41,6 @@ export function poserSession(response: NextResponse, accessToken: string, refres
 export function effacerSession(response: NextResponse): NextResponse {
   response.cookies.set("accessToken", "", { maxAge: 0, path: "/" });
   response.cookies.set("refreshToken", "", { maxAge: 0, path: "/api/auth" });
+  response.cookies.set(COOKIE_ESPACE, "", { maxAge: 0, path: "/" });
   return response;
 }

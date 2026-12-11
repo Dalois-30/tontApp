@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { infosJeton, poserSession } from "@/lib/sessionCookies";
+import { determinerEspace, poserCookieEspace } from "@/lib/espace";
 
 const API_BASE_URL = process.env.API_URL ?? "http://localhost:8080";
 
@@ -20,13 +21,15 @@ export async function POST(request: NextRequest) {
 
     const data = await apiRes.json();
 
-    // Role (display only) so the page can open the right space; a provisional password opens the change page.
-    const { role, doitChangerMotDePasse } = infosJeton(data.accessToken);
-    return poserSession(
-      NextResponse.json({ success: true, role, doitChangerMotDePasse: doitChangerMotDePasse || data.doitChangerMotDePasse === true }),
-      data.accessToken,
-      data.refreshToken,
-    );
+    // Role (display only) and the space to open: the Admin's administration, the bureau's space for a member
+    // who sits on a bureau, the member's space otherwise. A provisional password opens the change page first
+    // (the API refuses everything else until then).
+    const { sub, role, doitChangerMotDePasse } = infosJeton(data.accessToken);
+    const aChanger = doitChangerMotDePasse || data.doitChangerMotDePasse === true;
+    const resultat = aChanger ? null : await determinerEspace(data.accessToken, role);
+    const reponse = NextResponse.json({ success: true, role, espace: resultat?.espace ?? null, doitChangerMotDePasse: aChanger });
+    if (resultat) poserCookieEspace(reponse.cookies, sub, resultat);
+    return poserSession(reponse, data.accessToken, data.refreshToken);
   } catch {
     return NextResponse.json(
       { error: "Erreur de connexion au serveur" },

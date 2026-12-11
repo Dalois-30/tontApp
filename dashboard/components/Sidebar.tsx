@@ -7,7 +7,7 @@ import { Icon } from "./ui";
 import { libelleRolesBureau, libelleStatutGroupe } from "@/lib/format";
 import { avecTontine, PARAM_TONTINE, tontineDemandee, type TontineBureau } from "@/lib/tontine";
 
-interface NavItem { label: string; href: string; icon: string; exact?: boolean }
+export interface NavItem { label: string; href: string; icon: string; exact?: boolean }
 
 const gestionnaireNav: NavItem[] = [
   { label: "Tontine", href: "/gestionnaire", icon: "home", exact: true },
@@ -15,6 +15,46 @@ const gestionnaireNav: NavItem[] = [
   { label: "Projets collectifs", href: "/gestionnaire/projets", icon: "target" },
   { label: "Journal d'audit", href: "/gestionnaire/audit", icon: "shield" },
 ];
+
+/** The member's space: their projects and tontines, open to every account. */
+const membreNav: NavItem[] = [
+  { label: "Mes groupes", href: "/membre", icon: "users" },
+];
+
+const LIEN_MEMBRE: NavItem = { label: "Mon espace membre", href: "/membre", icon: "user" };
+const LIEN_BUREAU: NavItem = { label: "Espace du bureau", href: "/gestionnaire", icon: "home", exact: true };
+const LIEN_ADMIN: NavItem = { label: "Administration", href: "/admin", icon: "grid", exact: true };
+
+/** Whether a link is the current page: its path, or (unless exact) one of its sub-paths (/membre, not /membres-…). */
+export function lienActif(i: NavItem, pathname: string): boolean {
+  return i.exact ? pathname === i.href : pathname === i.href || pathname.startsWith(`${i.href}/`);
+}
+
+export type EspaceNav = "membre" | "bureau" | "admin";
+
+/**
+ * Space shown by the sidebar: the one of the path (/membre, /gestionnaire, /admin), else the one given by
+ * the page (profile), else the Admin's administration or the bureau's space.
+ */
+export function espaceDuChemin(pathname: string, role: string, defaut?: EspaceNav): EspaceNav {
+  if (pathname === "/membre" || pathname.startsWith("/membre/")) return "membre";
+  if (pathname.startsWith("/gestionnaire")) return "bureau";
+  if (pathname.startsWith("/admin")) return "admin";
+  return defaut ?? (role === "Admin" ? "admin" : "bureau");
+}
+
+/**
+ * Links of each space. Every space links to the member's space (an account may be Admin or sit on a bureau
+ * and still take part in a group); the member's space links to the bureau's (when the account sits on one)
+ * and to the administration (Admin).
+ */
+export function liensDeLEspace(espace: EspaceNav, role: string, bureau: boolean): NavItem[] {
+  if (espace === "membre") {
+    return [...membreNav, ...(bureau ? [LIEN_BUREAU] : []), ...(role === "Admin" ? [LIEN_ADMIN] : [])];
+  }
+  if (espace === "admin") return [...adminNav, LIEN_BUREAU, LIEN_MEMBRE];
+  return [...gestionnaireNav, LIEN_MEMBRE, ...(role === "Admin" ? [LIEN_ADMIN] : [])];
+}
 
 const adminNav: NavItem[] = [
   { label: "Vue d'ensemble", href: "/admin", icon: "grid", exact: true },
@@ -120,17 +160,20 @@ function useTontinesDuBureau(actif: boolean, choisie: string | null, cle: string
   return { liste, horsListe };
 }
 
-export default function Sidebar({ role, nom }: { role: string; nom: string }) {
+export default function Sidebar({ role, nom, espace: espaceDefaut, siegeBureau = false }: {
+  role: string; nom: string;
+  /** Space of a page outside the three spaces (profile). */
+  espace?: EspaceNav;
+  /** The account sits on a bureau: the member's space links to the bureau's. */
+  siegeBureau?: boolean;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [ouvert, setOuvert] = useState(false);
-  const bureau = pathname.startsWith("/gestionnaire");
-  // An administrator may also open the bureau's space (tontines where they sit, or any by link): each space
-  // links to the other.
-  const items = !bureau
-    ? (role === "Admin" ? [...adminNav, { label: "Espace du bureau", href: "/gestionnaire", icon: "home", exact: true }] : gestionnaireNav)
-    : role === "Admin" ? [...gestionnaireNav, { label: "Administration", href: "/admin", icon: "grid", exact: true }] : gestionnaireNav;
+  const espace = espaceDuChemin(pathname, role, espaceDefaut);
+  const bureau = espace === "bureau";
+  const items = liensDeLEspace(espace, role, siegeBureau);
   // The chosen tontine (valid id only) follows every link of the bureau's space.
   const demandee = tontineDemandee(searchParams.get(PARAM_TONTINE));
   const choisie = bureau && demandee !== "invalide" ? demandee : null;
@@ -149,7 +192,7 @@ export default function Sidebar({ role, nom }: { role: string; nom: string }) {
     const base = pathname.startsWith("/gestionnaire/projets/") ? "/gestionnaire/projets" : pathname;
     router.push(avecTontine(base, id));
   }
-  const actif = (i: NavItem) => (i.exact ? pathname === i.href : pathname.startsWith(i.href));
+  const actif = (i: NavItem) => lienActif(i, pathname);
 
   async function deconnexion() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -174,7 +217,7 @@ export default function Sidebar({ role, nom }: { role: string; nom: string }) {
   // Heading of the space, then the tontine selector right under it, then the links: the same on phone and desktop.
   const entete = (
     <div className="space-y-2">
-      <p className="eyebrow px-3">{role === "Admin" && !bureau ? "Plateforme" : "Espace du bureau"}</p>
+      <p className="eyebrow px-3">{espace === "admin" ? "Plateforme" : espace === "membre" ? "Mon espace" : "Espace du bureau"}</p>
       {selecteur && <SelecteurTontine options={options} valeur={valeur} onChoix={choisir} />}
       {listeIndisponible && (
         <p data-testid="selecteur-indisponible" className="px-3 text-[12px] text-muted">
