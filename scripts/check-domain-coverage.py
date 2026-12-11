@@ -37,9 +37,21 @@ def calculate_domain_coverage(report_pattern: str = "./coverage/**/coverage.cobe
     return sum(lignes.values()) / len(lignes) * 100
 
 
+RAPPORT_FUSIONNE = "./coverage/report/Cobertura.xml"
+
+
+def domain_coverage(rapport_fusionne: str = RAPPORT_FUSIONNE,
+                    report_pattern: str = "./coverage/**/coverage.cobertura.xml") -> float:
+    """Couverture du domaine : rapport fusionné de ReportGenerator s'il existe (il rapproche les
+    chemins de fichiers des différents projets de tests), sinon fusion par ligne des rapports bruts."""
+    if glob.glob(rapport_fusionne):
+        return calculate_domain_coverage(rapport_fusionne)
+    return calculate_domain_coverage(report_pattern)
+
+
 def main() -> None:
     threshold = float(sys.argv[1]) if len(sys.argv) > 1 else 70.0
-    coverage = calculate_domain_coverage()
+    coverage = domain_coverage()
     print(f"Domain coverage: {coverage:.1f}%")
 
     if coverage < threshold:

@@ -53,3 +53,20 @@ def test_autres_assemblages_ignores(tmp_path):
 
 def test_aucun_rapport(tmp_path):
     assert couverture(tmp_path) == 0.0
+
+
+def test_rapport_fusionne_prioritaire(tmp_path):
+    rapport(tmp_path, "unitaires", "Domain", [("a.cs", 1, 0), ("a.cs", 2, 0)])
+    (tmp_path / "report").mkdir()
+    (tmp_path / "report" / "Cobertura.xml").write_text(
+        '<coverage><packages><package name="Domain"><classes><class name="C" filename="a.cs"><lines>'
+        '<line number="1" hits="1"/><line number="2" hits="0"/></lines></class></classes></package></packages></coverage>'
+    )
+    assert module.domain_coverage(str(tmp_path / "report" / "Cobertura.xml"),
+                                  str(tmp_path / "**" / "coverage.cobertura.xml")) == 50.0
+
+
+def test_sans_rapport_fusionne_repli_sur_les_rapports_bruts(tmp_path):
+    rapport(tmp_path, "unitaires", "Domain", [("a.cs", 1, 1)])
+    assert module.domain_coverage(str(tmp_path / "absent.xml"),
+                                  str(tmp_path / "**" / "coverage.cobertura.xml")) == 100.0
