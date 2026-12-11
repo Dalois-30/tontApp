@@ -106,6 +106,20 @@ export interface AdminMetrics {
   smsEchecsSemaine: number;
   tauxErreurApi: number;
   alertes: AlerteDto[];
+  projetsOuverts: number;
+}
+
+/** A collective project in the admin list (no personal data). */
+export interface ProjetAdminItem {
+  id: string;
+  nom: string;
+  statut: string;
+  participantsCount: number;
+  objectif: number;
+  totalCollecte: number;
+  progression: number;
+  dateDebut: string;
+  createdAt: string;
 }
 
 export interface AlerteDto {

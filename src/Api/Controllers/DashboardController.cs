@@ -83,6 +83,11 @@ public class DashboardController : ControllerBase
     public async Task<IActionResult> GetAdminTontines([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default) =>
         Ok(await _dashboard.GetAdminTontinesAsync(page, pageSize, ct));
 
+    [HttpGet("admin/projets")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> GetAdminProjets([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default) =>
+        Ok(await _dashboard.GetAdminProjetsAsync(page, pageSize, ct));
+
     [HttpGet("admin/alertes")]
     [Authorize(Roles = "Admin")]
     public async Task<IActionResult> GetAdminAlertes([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default) =>

@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pagingQuery, proxyToApi } from "./proxy";
 import * as adminAlertes from "@/app/api/admin/alertes/route";
+import * as adminProjets from "@/app/api/admin/projets/route";
 import * as adminTontines from "@/app/api/admin/tontines/route";
 import * as adminUtilisateurs from "@/app/api/admin/utilisateurs/route";
 import * as adminUtilisateurAction from "@/app/api/admin/utilisateurs/[id]/[action]/route";
@@ -79,6 +80,7 @@ const appel = () => {
 /** Every route that needs the session, with a valid call (so that only the token is missing). */
 const ROUTES: { fichier: string; appeler: (jeton: string | null) => Promise<Response>; chemin: string }[] = [
   { fichier: "admin/alertes", appeler: (j) => adminAlertes.GET(requete("", j)), chemin: "/api/v1/dashboard/admin/alertes?page=1&pageSize=20" },
+  { fichier: "admin/projets", appeler: (j) => adminProjets.GET(requete("", j)), chemin: "/api/v1/dashboard/admin/projets?page=1&pageSize=20" },
   { fichier: "admin/tontines", appeler: (j) => adminTontines.GET(requete("", j)), chemin: "/api/v1/dashboard/admin/tontines?page=1&pageSize=20" },
   {
     fichier: "admin/utilisateurs",

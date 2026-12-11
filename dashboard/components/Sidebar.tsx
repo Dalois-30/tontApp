@@ -59,6 +59,7 @@ export function liensDeLEspace(espace: EspaceNav, role: string, bureau: boolean)
 const adminNav: NavItem[] = [
   { label: "Vue d'ensemble", href: "/admin", icon: "grid", exact: true },
   { label: "Tontines", href: "/admin/tontines", icon: "list" },
+  { label: "Projets", href: "/admin/projets", icon: "target" },
   { label: "Comptes", href: "/admin/comptes", icon: "users" },
   { label: "Alertes", href: "/admin/alertes", icon: "bell" },
 ];

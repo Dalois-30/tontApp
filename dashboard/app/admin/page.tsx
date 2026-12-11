@@ -30,10 +30,11 @@ export default async function VueEnsembleAdmin() {
   return (
     <>
       <PageHeader eyebrow="Plateforme" title="Vue d'ensemble"
-        subtitle="L'activité de toutes les tontines sur les sept derniers jours, et ce qui demande votre attention." />
+        subtitle="Tontines et projets de cotisation de toute la plateforme : l'activité des sept derniers jours, et ce qui demande votre attention." />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
         <Stat label="Tontines actives" value={metrics.tontinesActives} />
+        <Stat label="Projets ouverts" value={metrics.projetsOuverts} context="projets de cotisation" />
         <Stat label="Membres inscrits" value={metrics.totalMembres} context="dans toutes les tontines" />
         <Stat label="Cotisations validées (7 jours)" value={formatMontant(metrics.volumeFcfaSemaine)} />
         <Stat label="SMS envoyés (7 jours)" value={metrics.smsEnvoyesSemaine}

@@ -139,4 +139,9 @@ describe("navigation (Sidebar)", () => {
     expect(liensDeLEspace("admin", "Admin", false).find((i) => i.href === "/membre")?.label).toBe("Mon espace membre");
     expect(hrefs("membre", "Admin", false)).toEqual(["/membre", "/admin"]);
   });
+  it("administrateur : onglet « Projets » juste après les tontines", () => {
+    const admin = liensDeLEspace("admin", "Admin", false);
+    expect(admin.find((i) => i.href === "/admin/projets")?.label).toBe("Projets");
+    expect(admin.map((i) => i.href).slice(1, 3)).toEqual(["/admin/tontines", "/admin/projets"]);
+  });
 });

@@ -98,9 +98,15 @@ public sealed record DashAdminMetrics(
     int SmsEnvoyesSemaine,
     int SmsEchecsSemaine,
     double TauxErreurApi,
-    IReadOnlyList<DashAlerteDto> Alertes);
+    IReadOnlyList<DashAlerteDto> Alertes,
+    int ProjetsOuverts);
 
 public sealed record DashTontineListItem(Guid Id, string Nom, string Status, int MembresCount, decimal MontantCotisation, string Periodicite, DateTime CreatedAt);
+
+/// <summary>Admin list row of a collective project: no personal data (participants are only counted).</summary>
+public sealed record DashProjetListItem(
+    Guid Id, string Nom, string Statut, int ParticipantsCount, decimal Objectif, decimal TotalCollecte,
+    double Progression, DateTime DateDebut, DateTime CreatedAt);
 
 public sealed record RetardataireDto(Guid MembreId, string Nom, string? Telephone, int JoursRetard);
 

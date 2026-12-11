@@ -12,6 +12,7 @@ using Domain.NotificationManagement.ValueObjects;
 using Domain.PaymentManagement;
 using Domain.PaymentManagement.Repositories;
 using Domain.PaymentManagement.ValueObjects;
+using Domain.ProjectManagement;
 using Domain.TontineManagement;
 using Domain.TontineManagement.Repositories;
 using Domain.TontineManagement.ValueObjects;
@@ -25,6 +26,9 @@ public class DashboardReadServiceTests
     private readonly Mock<IVersementRepository> _versements = new();
     private readonly Mock<IUtilisateurRepository> _users = new();
     private readonly Mock<INotificationService> _notif = new();
+    private readonly Mock<IProjetRepository> _projets = new();
+    private readonly Mock<INotificationRepository> _notifications = new();
+    private readonly List<Projet> _projetsStockes = [];
     private readonly Tontine _tontine;
     private readonly List<Versement> _stored = [];
 
@@ -45,13 +49,16 @@ public class DashboardReadServiceTests
             .ReturnsAsync((Utilisateur?)null);
         _notif.Setup(n => n.PlanifierNotificationAsync(It.IsAny<string>(), It.IsAny<NotificationType>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
+        // Same contract as ProjetRepository.GetAllAsync: newest first.
+        _projets.Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _projetsStockes.OrderByDescending(p => p.CreatedAt).ToList());
     }
 
     private DashboardReadService Service() => new(_tontines.Object, _versements.Object,
         new Mock<IAuditEntryRepository>().Object, new Mock<IAuditTrailService>().Object,
-        _users.Object, new Mock<INotificationRepository>().Object, _notif.Object,
+        _users.Object, _notifications.Object, _notif.Object,
         new Mock<Application.TontineManagement.Services.ITontineAccessService>().Object,
-        new Mock<Domain.Gouvernance.IBureauRepository>().Object);
+        new Mock<Domain.Gouvernance.IBureauRepository>().Object, _projets.Object);
 
     private Guid Membre(string nom) => _tontine.Members.First(m => m.Name == nom).Id.Value;
     private Guid Tour => _tontine.Rounds.First().Id.Value;
@@ -462,5 +469,97 @@ public class DashboardReadServiceTests
         dto.Membres.Single(m => m.Nom == "Bob").ResteDu.Should().Be(0);      // paid round 1
         dto.Membres.Single(m => m.Nom == "Carol").ToursImpayes.Should().Equal(1);
         dto.Membres.Single(m => m.Nom == "Alice").ResteDu.Should().Be(0);    // round 1 beneficiary
+    }
+
+    // ── Admin: projects ─────────────────────────────────────────────
+
+    private static void Fixer<T>(Projet p, string propriete, T valeur) =>
+        typeof(Projet).GetProperty(propriete)!.SetValue(p, valeur);
+
+    /// <summary>An open project with <paramref name="participants"/> participants and validated imported payments.</summary>
+    private Projet Projet(string nom, decimal objectif, int participants, decimal collecte, DateTime creeLe, bool ouvrir = true)
+    {
+        var p = Domain.ProjectManagement.Projet.Creer(nom, null, objectif, [10_000m], TontinePeriodicity.Monthly,
+            new DateTime(2026, 1, 1), 12, _gestionnaire);
+        if (ouvrir) p.Ouvrir("test");
+        for (var i = 0; i < participants; i++)
+        {
+            var part = p.AjouterParticipant($"Participant {i}", 10_000m, new DateTime(2026, 1, 1), "test");
+            if (i == 0 && collecte > 0) p.ImporterPaiement(part.Id, collecte, new DateTime(2026, 2, 1), "Espèces", "test");
+        }
+        Fixer(p, nameof(Domain.ProjectManagement.Projet.CreatedAt), creeLe);
+        _projetsStockes.Add(p);
+        return p;
+    }
+
+    [Fact]
+    public async Task AdminProjets_MappeLesChamps()
+    {
+        var p = Projet("Projet Jeunesse Lumière Santé et Vie", 25_740_000m, 20, 13_156_000m, new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        var page = await Service().GetAdminProjetsAsync(1, 20);
+
+        page.TotalCount.Should().Be(1);
+        var l = page.Items.Single();
+        l.Id.Should().Be(p.Id.Value);
+        l.Nom.Should().Be("Projet Jeunesse Lumière Santé et Vie");
+        l.Statut.Should().Be("Ouvert");
+        l.ParticipantsCount.Should().Be(20);
+        l.Objectif.Should().Be(25_740_000m);
+        l.TotalCollecte.Should().Be(13_156_000m);
+        l.Progression.Should().Be(51.1);
+        l.DateDebut.Should().Be(new DateTime(2026, 1, 1));
+        l.CreatedAt.Should().Be(new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc));
+    }
+
+    [Fact]
+    public async Task AdminProjets_DuPlusRecentAuPlusAncien_EtPagine()
+    {
+        Projet("Ancien", 100_000m, 1, 0, new DateTime(2025, 1, 1));
+        Projet("Récent", 100_000m, 1, 0, new DateTime(2026, 6, 1));
+        Projet("Milieu", 100_000m, 1, 0, new DateTime(2025, 9, 1));
+
+        var page = await Service().GetAdminProjetsAsync(1, 2);
+
+        page.Items.Select(i => i.Nom).Should().Equal("Récent", "Milieu");
+        page.TotalCount.Should().Be(3);
+        page.TotalPages.Should().Be(2);
+        (await Service().GetAdminProjetsAsync(0, 500)).Page.Should().Be(1); // bounds of PageResult.From
+    }
+
+    [Fact]
+    public async Task AdminProjets_ObjectifNul_ProgressionZero()
+    {
+        var p = Projet("Sans objectif", 100_000m, 1, 50_000m, DateTime.UtcNow);
+        Fixer(p, nameof(Domain.ProjectManagement.Projet.Objectif), 0m);
+
+        var l = (await Service().GetAdminProjetsAsync(1, 20)).Items.Single();
+
+        l.Objectif.Should().Be(0);
+        l.Progression.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AdminProjets_Aucun_ListeVide()
+    {
+        var page = await Service().GetAdminProjetsAsync(1, 20);
+        page.Items.Should().BeEmpty();
+        page.TotalCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AdminMetrics_CompteLesProjetsOuverts()
+    {
+        _tontines.Setup(r => r.GetAllReadOnlyAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        _notifications.Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        Projet("Ouvert 1", 100_000m, 1, 0, DateTime.UtcNow);
+        Projet("Ouvert 2", 100_000m, 1, 0, DateTime.UtcNow);
+        Projet("Brouillon", 100_000m, 0, 0, DateTime.UtcNow, ouvrir: false);
+        var clos = Projet("Clos", 100_000m, 0, 0, DateTime.UtcNow);
+        clos.Clore("test");
+
+        var m = await Service().GetAdminMetricsAsync();
+
+        m.ProjetsOuverts.Should().Be(2);
     }
 }

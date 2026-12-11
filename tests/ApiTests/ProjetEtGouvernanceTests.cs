@@ -78,6 +78,37 @@ public sealed class ProjetEtGouvernanceTests(ApiFactory api)
         await p.Gestionnaire.Envoyer($"/api/v1/projets/{p.Id}/paiements/{paiement}/rejeter", new { motif = "Pas reçu" });
     }
 
+    // ── Admin list of every project ──────────────────────────────────
+
+    [Fact]
+    public async Task AdminProjets_AdminVoitLeProjet_SansDonneesPersonnelles()
+    {
+        var p = await ProjetAsync();
+        var admin = await api.CompteAsync("Admin Plateforme", RoleUtilisateur.Admin);
+
+        var page = await admin.Lire("/api/v1/dashboard/admin/projets?page=1&pageSize=100");
+        var ligne = page["items"]!.AsArray().Single(i => (Guid)i!["id"]! == p.Id)!;
+        ((string)ligne["nom"]!).Should().Be("Salle des fêtes");
+        ((string)ligne["statut"]!).Should().Be("Ouvert");
+        ((int)ligne["participantsCount"]!).Should().Be(2);
+        ((decimal)ligne["objectif"]!).Should().Be(1_000_000m);
+        ((double)ligne["progression"]!).Should().Be(0);
+        ligne.ToJsonString().Should().NotContain("telephone").And.NotContain(p.Alice.Nom);
+        ((int)page["totalCount"]!).Should().BeGreaterThan(0);
+
+        var metriques = await admin.Lire("/api/v1/dashboard/admin/metrics");
+        ((int)metriques["projetsOuverts"]!).Should().BeGreaterThan(0);
+    }
+
+    [Theory]
+    [InlineData(RoleUtilisateur.Membre)]
+    [InlineData(RoleUtilisateur.Gestionnaire)]
+    public async Task AdminProjets_NonAdmin_403(RoleUtilisateur role)
+    {
+        var qui = await api.CompteAsync("Pas Admin", role);
+        (await qui.Get("/api/v1/dashboard/admin/projets")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
     // ── Governance of a tontine ──────────────────────────────────────
 
     /// <summary>Draft tontine created by Gaston with Alice, Bruno and Chloé as members.</summary>

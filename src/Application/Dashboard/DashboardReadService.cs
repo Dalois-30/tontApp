@@ -11,6 +11,7 @@ using Domain.NotificationManagement.ValueObjects;
 using Domain.PaymentManagement;
 using Domain.PaymentManagement.Repositories;
 using Domain.PaymentManagement.ValueObjects;
+using Domain.ProjectManagement;
 using Domain.TontineManagement;
 using Domain.TontineManagement.Entities;
 using Domain.TontineManagement.Repositories;
@@ -43,6 +44,7 @@ public interface IDashboardReadService
     Task<VersementStatutDto?> GetVersementStatutAsync(Guid versementId, CancellationToken ct = default);
     Task<DashAdminMetrics> GetAdminMetricsAsync(CancellationToken ct = default);
     Task<PageResult<DashTontineListItem>> GetAdminTontinesAsync(int page, int pageSize, CancellationToken ct = default);
+    Task<PageResult<DashProjetListItem>> GetAdminProjetsAsync(int page, int pageSize, CancellationToken ct = default);
     Task<PageResult<DashAlerteDto>> GetAdminAlertesAsync(int page, int pageSize, CancellationToken ct = default);
 }
 
@@ -57,6 +59,7 @@ public sealed class DashboardReadService : IDashboardReadService
     private readonly INotificationService _notificationService;
     private readonly ITontineAccessService _access;
     private readonly IBureauRepository _bureaux;
+    private readonly IProjetRepository _projets;
 
     public DashboardReadService(
         ITontineRepository tontines,
@@ -67,7 +70,8 @@ public sealed class DashboardReadService : IDashboardReadService
         INotificationRepository notifications,
         INotificationService notificationService,
         ITontineAccessService access,
-        IBureauRepository bureaux)
+        IBureauRepository bureaux,
+        IProjetRepository projets)
     {
         _tontines = tontines;
         _versements = versements;
@@ -78,6 +82,7 @@ public sealed class DashboardReadService : IDashboardReadService
         _notificationService = notificationService;
         _access = access;
         _bureaux = bureaux;
+        _projets = projets;
     }
 
     // ── Gestionnaire ────────────────────────────────────────────────
@@ -278,6 +283,7 @@ public sealed class DashboardReadService : IDashboardReadService
 
         var notifications = (await _notifications.GetAllAsync(ct)).Where(n => n.CreatedAt >= depuis).ToList();
         var alertes = await BuildAlertesAsync(ct);
+        var projets = await _projets.GetAllAsync(ct);
 
         return new DashAdminMetrics(
             tontines.Count(t => t.Status == TontineStatus.Active),
@@ -286,7 +292,8 @@ public sealed class DashboardReadService : IDashboardReadService
             notifications.Count(n => n.Statut == NotificationStatus.Envoyee),
             notifications.Count(n => n.Statut == NotificationStatus.Echouee),
             0, // API error rate is exposed by Prometheus (/metrics), not computed here
-            alertes.Take(5).ToList());
+            alertes.Take(5).ToList(),
+            projets.Count(p => p.Statut == StatutProjet.Ouvert));
     }
 
     public async Task<PageResult<DashTontineListItem>> GetAdminTontinesAsync(int page, int pageSize, CancellationToken ct = default)
@@ -298,6 +305,20 @@ public sealed class DashboardReadService : IDashboardReadService
                 t.ContributionAmount.Amount, t.Periodicity.ToString(), t.CreatedAt));
         return PageResult<DashTontineListItem>.From(items, page, pageSize);
     }
+
+    public async Task<PageResult<DashProjetListItem>> GetAdminProjetsAsync(int page, int pageSize, CancellationToken ct = default)
+    {
+        var projets = await _projets.GetAllAsync(ct);
+        var items = projets
+            .OrderByDescending(p => p.CreatedAt)
+            .Select(p => new DashProjetListItem(p.Id.Value, p.Nom, p.Statut.ToString(), p.Participants.Count,
+                p.Objectif, p.TotalCollecte, ProgressionProjet(p.Objectif, p.TotalCollecte), p.DateDebut, p.CreatedAt));
+        return PageResult<DashProjetListItem>.From(items, page, pageSize);
+    }
+
+    /// <summary>Same rule as ProjetService.Progression: one decimal, 0 when the goal is zero.</summary>
+    private static double ProgressionProjet(decimal objectif, decimal collecte) =>
+        objectif == 0 ? 0 : Math.Round((double)(collecte / objectif) * 100, 1);
 
     public async Task<PageResult<DashAlerteDto>> GetAdminAlertesAsync(int page, int pageSize, CancellationToken ct = default)
         => PageResult<DashAlerteDto>.From(await BuildAlertesAsync(ct), page, pageSize);
