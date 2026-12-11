@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Publier une version en production (poste de développement, jamais sur le serveur).
 #
-#   ./publier.sh            déploie main (à jour avec origin/main) sur https://cotisations.taps.cm
+#   ./publier.sh            déploie master (à jour avec origin/master) sur https://cotisations.taps.cm
 #   ./publier.sh --forcer   accepte de faire reculer la branche deploy de pronto (retour à une
 #                           version plus ancienne ; préférer ./prod.sh revenir sur le serveur)
 #
-# Contrôles : arbre propre, branche main à jour avec origin/main, workflow deployer présent dans le
+# Contrôles : arbre propre, branche master à jour avec origin/master, workflow deployer présent dans le
 # commit, remote « pronto » (dépôt privé pronto625/tontapp, DEPLOIEMENT.md §1.2). Puis HEAD est
 # poussé sur pronto:deploy : GitHub Actions construit les images manquantes et déploie
 # (.github/workflows/deployer.yml).
@@ -24,11 +24,11 @@ while [ $# -gt 0 ]; do
 done
 
 [ -z "$(git status --porcelain)" ] || erreur "arbre pas propre : committer ou ranger les changements d'abord."
-[ "$(git symbolic-ref --short -q HEAD || true)" = main ] || erreur "publier depuis la branche main seulement (git checkout main)."
+[ "$(git symbolic-ref --short -q HEAD || true)" = master ] || erreur "publier depuis la branche master seulement (git checkout master)."
 git remote get-url pronto >/dev/null 2>&1 || erreur "remote « pronto » absent (DEPLOIEMENT.md §1.2)."
-git fetch -q origin main || erreur "git fetch origin main impossible (réseau, droits ?)."
-[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
-  || erreur "main n'est pas à jour avec origin/main (git pull, ou pousser d'abord ses commits)."
+git fetch -q origin master || erreur "git fetch origin master impossible (réseau, droits ?)."
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)" ] \
+  || erreur "master n'est pas à jour avec origin/master (git pull, ou pousser d'abord ses commits)."
 git cat-file -e HEAD:.github/workflows/deployer.yml 2>/dev/null \
   || erreur "ce commit n'a pas .github/workflows/deployer.yml : il ne peut pas être déployé."
 

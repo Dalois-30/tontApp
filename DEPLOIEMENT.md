@@ -147,7 +147,7 @@ Chaque nuit : `pg_dump` compressé (`tontapp-AAAA-MM-JJ_HHMMSS.sql.gz`) et une c
 
 ## 2. Publier une version
 
-Depuis le poste, sur `main` à jour avec `origin/main` et un arbre propre :
+Depuis le poste, sur `master` à jour avec `origin/master` et un arbre propre :
 
 ```bash
 ./publier.sh
@@ -244,7 +244,7 @@ Il sauvegarde la base, remet les images du déploiement réussi précédent et v
 Relancé, il rétablit la version quittée. Il n'a pas besoin du registre : les images précédentes
 sont gardées sur le serveur par le nettoyage ; si elles manquent, il s'arrête sans rien changer
 (redéployer alors cette version). Pour revenir plus loin : annuler les changements sur
-`main` (`git revert`), pousser, puis `./publier.sh` (les images d'un contenu déjà publié ne sont
+`master` (`git revert`), pousser, puis `./publier.sh` (les images d'un contenu déjà publié ne sont
 pas reconstruites).
 
 **Attention aux migrations** : si la version quittée avait migré la base, l'ancienne API peut ne
