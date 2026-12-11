@@ -2,7 +2,8 @@
 title: 'Import de production d''une association : comptes provisoires, téléphones fournis, bureau nommé'
 type: 'feature'
 created: '2026-12-11'
-status: 'ready-for-dev'
+status: 'in-progress'
+baseline_commit: 'e8e0c270bb9a7a6ba50c2a4a59203b2398027277'
 route: 'dispatch'
 review_loop_iteration: 0
 context: []
