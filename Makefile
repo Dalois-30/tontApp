@@ -17,7 +17,7 @@ test: test-scripts ## Lance tous les tests
 	./scripts/dev.sh test
 
 test-scripts: ## Tests des scripts Python (import de classeur)
-	python3 -m pytest -q -p no:cacheprovider scripts/test_import_classeur.py
+	python3 -m pytest -q -p no:cacheprovider scripts/test_import_classeur.py scripts/test_check_domain_coverage.py
 
 test-lots: ## Tests un projet à la fois, selon la mémoire disponible
 	./scripts/test-par-lots.sh

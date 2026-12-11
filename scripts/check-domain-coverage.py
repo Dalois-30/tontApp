@@ -13,25 +13,28 @@ import xml.etree.ElementTree as ET
 
 
 def calculate_domain_coverage(report_pattern: str = "./coverage/**/coverage.cobertura.xml") -> float:
-    files = glob.glob(report_pattern, recursive=True)
-    total_lines = 0
-    covered_lines = 0
+    """Couverture du domaine, toutes les campagnes de tests fusionnées.
 
-    for f in files:
-        tree = ET.parse(f)
-        root = tree.getroot()
+    Chaque projet de tests produit son propre rapport, et chacun instrumente l'assemblage Domain :
+    une ligne couverte par DomainUnitsTest apparaît non couverte dans le rapport d'ApiTests.
+    Une ligne (fichier, numéro) compte donc une seule fois, couverte si un rapport au moins la couvre.
+    """
+    lignes: dict[tuple[str, str], bool] = {}
+
+    for f in glob.glob(report_pattern, recursive=True):
+        root = ET.parse(f).getroot()
         for package in root.findall(".//package"):
-            name = package.get("name", "")
-            if "Domain" in name:
-                for cls in package.findall(".//class"):
-                    for line in cls.findall(".//line"):
-                        total_lines += 1
-                        if int(line.get("hits", "0")) > 0:
-                            covered_lines += 1
+            if "Domain" not in package.get("name", ""):
+                continue
+            for cls in package.findall(".//class"):
+                fichier = cls.get("filename", "")
+                for line in cls.findall("./lines/line"):
+                    cle = (fichier, line.get("number", ""))
+                    lignes[cle] = lignes.get(cle, False) or int(line.get("hits", "0")) > 0
 
-    if total_lines == 0:
+    if not lignes:
         return 0.0
-    return (covered_lines / total_lines) * 100
+    return sum(lignes.values()) / len(lignes) * 100
 
 
 def main() -> None:
