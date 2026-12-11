@@ -282,7 +282,7 @@ Les travaux des workflows `ci` et `deployer` choisissent leur machine par la **v
 Elle est définie sur `pronto625/tontapp`, pas sur le dépôt d'origine, qui garde `ubuntu-latest`.
 Une pull request venant d'une fourche tourne toujours sur `ubuntu-latest`. Sur les deux machines,
 les tests Python tournent dans un conteneur `python:3.12-bookworm` (le Python du poste n'est pas
-utilisé : PEP 668), shellcheck et les tests de `prod.sh` dans un conteneur `debian:bookworm-slim`
+utilisé : PEP 668), shellcheck et les tests de `prod.sh` dans un conteneur `buildpack-deps:bookworm-scm`
 (shellcheck installé par apt). .NET et Node s'installent dans le cache d'outils du runner
 (`_work/_tool`), ReportGenerator dans le dossier temporaire du travail.
 
@@ -395,7 +395,7 @@ et Redis de développement, agri…).
 
 **Entretien** (disque du poste) : peuvent être supprimés sans risque, runner à l'arrêt ou au repos,
 les anciennes versions de .NET et de Node dans `~/actions-runner-tontapp/_work/_tool` (garder la
-plus récente), et les images `python:3.12-bookworm`, `debian:bookworm-slim`, celles des actions
+plus récente), et les images `python:3.12-bookworm`, `buildpack-deps:bookworm-scm`, celles des actions
 `appleboy`, `tonistiigi/binfmt` et `moby/buildkit` : le travail suivant les retélécharge. Toujours
 image par image (`docker image rm <image>`), jamais de `prune` global.
 
@@ -412,7 +412,7 @@ image par image (`docker image rm <image>`), jamais de `prune` global.
   volumes, son réseau et les images qu'il a tirées, même en cas d'échec. Il tire PostgreSQL et
   Redis arm64 **par empreinte**, jamais par étiquette : sur le Docker du poste (overlay2), tirer
   `postgres:16-alpine` en arm64 remplacerait l'image amd64 du même nom. Les images
-  `python:3.12-bookworm`, `debian:bookworm-slim`, `postgres:16-alpine` et `redis:7-alpine` (amd64)
+  `python:3.12-bookworm`, `buildpack-deps:bookworm-scm`, `postgres:16-alpine` et `redis:7-alpine` (amd64)
   des tests, et celles des actions `appleboy`, restent dans le Docker du poste ;
 - `setup-qemu` inscrit les émulateurs qemu dans le noyau du poste (`binfmt_misc`) jusqu'au
   prochain redémarrage. Pour les retirer avant :
