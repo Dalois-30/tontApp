@@ -13,7 +13,8 @@
 #   ./prod.sh up         démarrer les services avec les images de .env (adresse du Traefik relue)
 #   ./prod.sh status     état des services, images en service, dernière sauvegarde
 #   ./prod.sh logs [svc] journaux (suivi)
-#   ./prod.sh backup     sauvegarde de la base (pg_dump compressé) dans $BACKUP_DIR, 14 jours gardés
+#   ./prod.sh backup     sauvegarde de la base (pg_dump compressé) dans $BACKUP_DIR, 14 jours gardés,
+#                        et copie hors du serveur (R2) si les clés R2_* de .env sont remplies
 set -Eeuo pipefail
 umask 077
 APPEL=$PWD                       # un <fichier-images> relatif se rapporte au dossier d'appel
@@ -32,9 +33,11 @@ ARRIVEE=.arrivee
 REUSSI=.deploiement-reussi        # marque : le dernier déploiement (ou retour) est arrivé au bout
 PRECEDENTES=.images-precedentes   # images du déploiement réussi d'avant (pour revenir)
 ANCIENNES_PRECEDENTES=""
+COPIE_REUSSIE=.copie-r2-reussie    # date de la dernière copie hors du serveur
 BACKUP_DIR=${BACKUP_DIR:-/var/backups/tontapp}
 KEEP_DAYS=${KEEP_DAYS:-14}
 VARS_IMAGES=(TONTAPP_API_IMAGE TONTAPP_DASHBOARD_IMAGE)
+CLES_R2=(R2_COMPTE R2_ESPACE R2_CLE_ID R2_CLE_SECRETE)   # toutes ou aucune
 CLES_OBLIGATOIRES=(POSTGRES_PASSWORD REDIS_PASSWORD JWT_SECRET_KEY)   # lettres et chiffres seulement
 FICHIERS_DEPLOYES=(docker-compose.yml prod.sh tontapp-backup.service tontapp-backup.timer)
 EPINGLEE='^ghcr\.io/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'
@@ -169,8 +172,44 @@ installer_fichiers() {  # fichiers contrôlés de .arrivee/ → ~/tontapp (rempl
 
 base_existe() { docker volume inspect "${PROJET}_postgres-data" >/dev/null 2>&1; }
 
+envoyer_r2() {  # $1 = fichier, $2 = nom dans l'espace R2 ; la clé passe par l'entrée standard, jamais en argument
+  printf 'user = "%s:%s"\n' "$(env_get R2_CLE_ID)" "$(env_get R2_CLE_SECRETE)" \
+    | curl --config - --aws-sigv4 'aws:amz:auto:s3' --fail-with-body --silent --show-error \
+        --connect-timeout 10 --max-time 45 --retry 1 --upload-file "$1" \
+        "https://$(env_get R2_COMPTE).r2.cloudflarestorage.com/$(env_get R2_ESPACE)/$2" >&2   # la réponse d'un refus dit pourquoi
+}
+
+# Copie de la sauvegarde hors du serveur ($1 = base, $2 = .env). Code 1 si elle est configurée mais échoue.
+copier_hors_serveur() {
+  local cle vides=() fichier rate=""
+  for cle in "${CLES_R2[@]}"; do [ -n "$(env_get "$cle")" ] || vides+=("$cle"); done
+  if [ ${#vides[@]} -eq ${#CLES_R2[@]} ]; then
+    echo "  copie hors du serveur : non configurée (clés R2_* de .env, DEPLOIEMENT.md §1.7)"
+    return 0
+  fi
+  if [ ${#vides[@]} -gt 0 ]; then
+    echo "ATTENTION : copie hors du serveur impossible, clé(s) vide(s) dans .env : ${vides[*]}" >&2
+    return 1
+  fi
+  for cle in "${CLES_R2[@]}"; do
+    if [[ ! "$(env_get "$cle")" =~ ^[A-Za-z0-9-]+$ ]]; then
+      echo "ATTENTION : copie hors du serveur impossible, $cle : lettres, chiffres et tirets seulement (ni guillemet ni espace)." >&2
+      return 1
+    fi
+  done
+  for fichier in "$1" "$2"; do   # les deux sont tentés, même si le premier échoue
+    if ! envoyer_r2 "$fichier" "$(basename "$fichier")"; then
+      echo "ATTENTION : copie hors du serveur échouée pour $fichier (la sauvegarde locale est bonne)." >&2
+      rate=1
+    fi
+  done
+  [ -z "$rate" ] || return 1
+  date '+%Y-%m-%d %H:%M:%S' > "$COPIE_REUSSIE"
+  echo "  copie hors du serveur : faite"
+}
+
 sauvegarder() {  # pg_dump compressé, écrit à côté puis renommé : jamais de fichier tronqué
-  local dest partiel
+  local dest partiel copie_env
   mkdir -p "$BACKUP_DIR" || erreur "dossier de sauvegarde $BACKUP_DIR impossible à créer (DEPLOIEMENT.md §1.5)."
   dest="$BACKUP_DIR/tontapp-$(date +%Y-%m-%d_%H%M%S).sql.gz"
   partiel="$dest.partiel"
@@ -181,10 +220,13 @@ sauvegarder() {  # pg_dump compressé, écrit à côté puis renommé : jamais d
     erreur "sauvegarde de la base impossible"
   fi
   mv "$partiel" "$dest"
-  cp .env "$BACKUP_DIR/env-$(date +%Y-%m-%d).sauvegarde"   # secrets : sans eux, rien ne se restaure
+  copie_env="$BACKUP_DIR/env-$(date +%Y-%m-%d).sauvegarde"
+  cp .env "$copie_env"   # secrets : sans eux, rien ne se restaure
   find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'tontapp-*.sql.gz' -o -name 'env-*.sauvegarde' \) \
     -mtime +"$KEEP_DAYS" -delete
   du -h "$dest" | cut -f1 | sed 's/^/  taille : /'
+  COPIE_KO=""
+  copier_hors_serveur "$dest" "$copie_env" || COPIE_KO=1   # signalé ; un déploiement continue
 }
 
 sauvegarder_avant() {  # sauvegarde, sauf première installation (pas encore de base)
@@ -353,6 +395,7 @@ status() {
   if [ -d "$BACKUP_DIR" ]; then
     echo "Dernière sauvegarde : $(find "$BACKUP_DIR" -maxdepth 1 -name 'tontapp-*.sql.gz' | sort | tail -n1)"
   fi
+  echo "Dernière copie hors du serveur : $(cat "$COPIE_REUSSIE" 2>/dev/null || echo aucune)"
 }
 
 case "${1:-}" in
@@ -363,6 +406,6 @@ case "${1:-}" in
             dc up -d --wait --remove-orphans ;;
   status)   status ;;
   logs)     shift; dc logs -f --tail 200 "$@" ;;
-  backup)   sauvegarder ;;
+  backup)   sauvegarder; [ -z "$COPIE_KO" ] || exit 1 ;;   # échec visible dans systemd
   *)        sed -n '2,17p' "$0"; exit 1 ;;
 esac

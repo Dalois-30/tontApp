@@ -53,7 +53,14 @@ case "$1" in
 esac
 exit 0
 FAUX
-chmod +x "$TMP/bin/docker"
+cat > "$TMP/bin/curl" <<'FAUX'
+#!/usr/bin/env bash
+# Faux curl : note les arguments et l'entrée standard (la clé) séparément.
+echo "curl $*" >> "$ETAT/appels"; cat >> "$ETAT/curl-entree"
+[[ -n "${FAUX_R2_KO:-}" && "$*" == *"$FAUX_R2_KO"* ]] && exit 22
+exit 0
+FAUX
+chmod +x "$TMP/bin/docker" "$TMP/bin/curl"
 export PATH="$TMP/bin:$PATH" ETAT="$TMP/etat" BACKUP_DIR="$TMP/sauvegardes"
 unset GHCR_USER GHCR_TOKEN TONTAPP_API_IMAGE TONTAPP_DASHBOARD_IMAGE TONTAPP_PROXY_DE_CONFIANCE
 
@@ -175,6 +182,32 @@ echo "▶ Lancement manuel : un .arrivee/ resté là est ignoré"
 (cd "$SRV" && ./prod.sh deployer .arrivee/images-deploiement.env) > "$TMP/sortie" 2>&1
 verifier "message « ignoré »" 'grep -q "ignoré (lancement manuel)" "$TMP/sortie"'
 verifier "compose de .arrivee/ non utilisé" 'pas_appel "\.arrivee/docker-compose.yml"'
+
+echo "▶ Copie hors du serveur (R2)"
+reinitialiser; deployer "$V1"
+sauver() { : > "$ETAT/appels"; : > "$ETAT/curl-entree"; (cd "$SRV" && ./prod.sh backup) > "$TMP/sortie" 2>&1; }
+sauver; rc=$?
+verifier "non configurée : code 0, aucun envoi" '[ "$rc" -eq 0 ] && pas_appel "^curl" && grep -q "non configurée" "$TMP/sortie"'
+sed -i -e 's/^R2_COMPTE=$/R2_COMPTE=compte1/' -e 's/^R2_ESPACE=$/R2_ESPACE=espace1/' -e 's/^R2_CLE_ID=$/R2_CLE_ID=id1/' "$SRV/.env"
+sauver; rc=$?
+verifier "clé manquante : nommée, code non nul, aucun envoi" '[ "$rc" -ne 0 ] && grep -q "R2_CLE_SECRETE" "$TMP/sortie" && pas_appel "^curl"'
+sed -i 's/^R2_CLE_SECRETE=$/R2_CLE_SECRETE=secret1/' "$SRV/.env"
+sauver; rc=$?
+verifier "base et .env envoyés" '[ "$rc" -eq 0 ] && appel "https://compte1.r2.cloudflarestorage.com/espace1/tontapp-.*sql.gz" && appel "/espace1/env-.*sauvegarde"'
+verifier "clé par l'entrée standard, jamais en argument ni à l'écran" 'grep -q "id1:secret1" "$ETAT/curl-entree" && pas_appel secret1 && ! grep -q secret1 "$TMP/sortie"'
+verifier "requête signée, refus détecté, durée bornée" 'appel "--aws-sigv4" && appel "--fail-with-body" && appel "--max-time 45"'
+verifier "date de la copie dans status" '(cd "$SRV" && ./prod.sh status) | grep -q "hors du serveur : 20"'
+sed -i 's/^R2_ESPACE=.*/R2_ESPACE="espace1"/' "$SRV/.env"; sauver; rc=$?
+verifier "valeur entre guillemets : clé nommée, aucun envoi" '[ "$rc" -ne 0 ] && grep -q "R2_ESPACE" "$TMP/sortie" && pas_appel "^curl"'
+sed -i 's/^R2_ESPACE=.*/R2_ESPACE=espace1/' "$SRV/.env"
+rm -f "$BACKUP_DIR"/*; FAUX_R2_KO=sql.gz sauver; rc=$?
+verifier "base refusée : .env envoyé quand même" '[ "$rc" -ne 0 ] && appel "/espace1/env-"'
+rm -f "$BACKUP_DIR"/*; FAUX_R2_KO=r2 sauver; rc=$?
+verifier "envoi raté : code non nul, sauvegarde locale gardée" '[ "$rc" -ne 0 ] && grep -q "échouée" "$TMP/sortie" && [ -n "$(find "$BACKUP_DIR" -name '\''tontapp-*.sql.gz'\'')" ]'
+FAUX_R2_KO=r2 deployer "$V2"; rc=$?
+verifier "envoi raté pendant un déploiement : averti, déployé" '[ "$rc" -eq 0 ] && grep -q "échouée" "$TMP/sortie" && [ "$(cle TONTAPP_API_IMAGE)" = "$V2" ]'
+FAUX_R2_KO=r2 revenir; rc=$?
+verifier "envoi raté pendant un retour : retour fait" '[ "$rc" -eq 0 ] && [ "$(cle TONTAPP_API_IMAGE)" = "$V1" ]'
 
 echo "▶ .env absent"
 rm -f "$SRV/.env"; deployer "$V2"; rc=$?

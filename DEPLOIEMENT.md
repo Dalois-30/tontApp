@@ -143,7 +143,27 @@ ls -l /var/backups/tontapp
 
 Chaque nuit : `pg_dump` compressé (`tontapp-AAAA-MM-JJ_HHMMSS.sql.gz`) et une copie de `.env`
 (`env-AAAA-MM-JJ.sauvegarde`, sans laquelle rien ne se restaure), 14 jours gardés. Le journal :
-`journalctl -u tontapp-backup.service`. Copier régulièrement ce dossier hors du serveur.
+`journalctl -u tontapp-backup.service`.
+
+### 1.7 Copie des sauvegardes hors du serveur (Cloudflare R2)
+
+Après chaque sauvegarde, `prod.sh` envoie la base et la copie de `.env` dans un espace R2 **privé**
+propre à tontApp. Dans Cloudflare : créer l'espace (sans juridiction particulière), une règle de cycle de vie qui supprime les objets
+après 90 jours, et un jeton API R2 « lecture et écriture » limité à cet espace. Puis remplir dans
+`~/tontapp/.env` : `R2_COMPTE`, `R2_ESPACE`, `R2_CLE_ID`, `R2_CLE_SECRETE` (un serveur déjà
+installé n'a pas ces lignes : les ajouter). Essai :
+
+```bash
+sudo systemctl start tontapp-backup.service; journalctl -u tontapp-backup.service -n 8 --no-pager
+```
+
+Le journal doit dire « copie hors du serveur : faite ». Si l'envoi échoue, la sauvegarde locale reste
+bonne et le service passe en échec ; un déploiement, lui, continue avec un avertissement.
+`./prod.sh status` donne la date de la dernière copie réussie.
+
+Les copies ne sont pas chiffrées avant l'envoi et contiennent les secrets de `.env` : l'espace ne doit
+jamais être public, et l'accès au compte Cloudflare doit être protégé (double authentification) et
+conservé ailleurs que sur le serveur.
 
 ## 2. Publier une version
 
@@ -230,7 +250,7 @@ L'APK appelle `https://cotisations.taps.cm/api/v1/…`.
 ```bash
 ./prod.sh status        # services, images en service, dernier déploiement, dernière sauvegarde
 ./prod.sh logs api      # journaux (suivi) ; sans nom : tous les services
-./prod.sh backup        # sauvegarde immédiate de la base
+./prod.sh backup        # sauvegarde immédiate de la base, et copie sur R2 (§1.7)
 ./prod.sh up            # (re)démarrer avec les images de .env
 ```
 
@@ -266,7 +286,9 @@ gunzip -c /var/backups/tontapp/tontapp-AAAA-MM-JJ_HHMMSS.sql.gz \
 ```
 
 Si les images en service sont plus récentes que la sauvegarde, l'API rejoue ses migrations au
-démarrage. Restauration sur un serveur neuf : refaire le §1, remettre le `.env` sauvegardé
+démarrage. Serveur perdu : télécharger la base et `env-*.sauvegarde` depuis l'espace R2 (tableau de
+bord Cloudflare), contrôler la base (`gunzip -t`), la déposer dans `/var/backups/tontapp` et copier
+l'autre en `~/tontapp/.env` (`chmod 600`). Restauration sur un serveur neuf : refaire le §1, remettre le `.env` sauvegardé
 (`env-*.sauvegarde`), déployer (§2), puis restaurer comme ci-dessus.
 
 ## 7. Runner auto-hébergé sur le poste de développement
